@@ -17,11 +17,14 @@ import {
   ensureDirectory,
   getFile,
   getFileBinary,
+  getFileVersioned,
   headFile,
   listDirectory,
   normalizeRootPath,
   putFile,
+  publishBookFile,
   putFileBinary,
+  putFileConditional,
 } from './client';
 
 /**
@@ -49,7 +52,7 @@ const mapError = (e: unknown): FileSyncError => {
           ? 'NOT_FOUND'
           : e.code === 'NETWORK'
             ? 'NETWORK'
-            : e.status === 409
+            : e.code === 'CONFLICT' || e.status === 409 || e.status === 412
               ? 'CONFLICT'
               : 'UNKNOWN';
     return new FileSyncError(e.message, code, e.status);
@@ -63,7 +66,7 @@ const mapError = (e: unknown): FileSyncError => {
       ? 'AUTH_FAILED'
       : status === 404
         ? 'NOT_FOUND'
-        : status === 409
+        : status === 409 || status === 412
           ? 'CONFLICT'
           : 'UNKNOWN';
   return new FileSyncError(message, code, status);
@@ -87,10 +90,15 @@ export const createWebDAVProvider = (settings: WebDAVSettings): FileSyncProvider
   const provider: FileSyncProvider = {
     rootPath: normalizeRootPath(settings.rootPath),
     readText: (path) => wrap(() => getFile(config, path)),
+    readVersionedText: (path) => wrap(() => getFileVersioned(config, path)),
     readBinary: (path) => wrap(() => getFileBinary(config, path)),
     head: (path): Promise<FileHead | null> => wrap(() => headFile(config, path)),
     list: (path): Promise<FileEntry[]> => wrap(() => listDirectory(config, path)),
     writeText: (path, body, contentType) => wrap(() => putFile(config, path, body, contentType)),
+    writeConditionalText: (path, body, etag) =>
+      wrap(() => putFileConditional(config, path, body, etag)),
+    publishBookFile: (path, size, upload) =>
+      wrap(() => publishBookFile(config, path, size, upload)),
     writeBinary: (path, body, contentType) =>
       wrap(() => putFileBinary(config, path, body, contentType)),
     ensureDir: (paths) => wrap(() => ensureDirectory(config, paths)),

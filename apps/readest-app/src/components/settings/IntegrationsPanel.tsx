@@ -78,6 +78,7 @@ import {
   getCloudSyncProviders,
   isReadestCloudEnabled,
   resolveCloudSyncGate,
+  isStandaloneWebDAV,
   settingsKeyForBackend,
   type CloudSyncProviderKind,
 } from '@/services/sync/cloudSyncProvider';
@@ -167,10 +168,7 @@ const IntegrationsPanel: React.FC = () => {
       .then((s) => setICloudAvailable(!!s.available && !!s.documentsPath))
       .catch(() => setICloudAvailable(false));
   }, []);
-  // Third-party cloud sync will be a premium feature (any paid plan), but it is
-  // temporarily UNGATED while the feature stabilises — `isCloudSyncAllowed`
-  // returns true for every plan until `CLOUD_SYNC_REQUIRES_PREMIUM` is flipped
-  // back on. The `?? 'free'` keeps the (re-gated) loading state non-premium.
+  const standaloneWebDAV = isStandaloneWebDAV();
   const { userProfilePlan, customizationPurchased } = useQuotaStats();
   const isCloudSyncPremium = isCloudSyncAllowed(userProfilePlan ?? 'free', customizationPurchased);
   const premiumBadge = shouldShowCloudProviderBadge({
@@ -185,7 +183,7 @@ const IntegrationsPanel: React.FC = () => {
   // Signed out goes straight to sign-in: /user would show "Loading profile..."
   // before bouncing to /auth (#7755).
   const openPremiumProvider = (page: SubPage) => {
-    if (isCloudSyncPremium) setSubPage(page);
+    if (isCloudSyncPremium || (page === 'webdav' && standaloneWebDAV)) setSubPage(page);
     else if (user) navigateToProfile(router);
     else navigateToLogin(router);
   };
@@ -222,7 +220,7 @@ const IntegrationsPanel: React.FC = () => {
   useEffect(() => {
     if (!requestedSubPage) return;
     const isCloudRequest =
-      requestedSubPage === 'webdav' ||
+      (requestedSubPage === 'webdav' && !standaloneWebDAV) ||
       requestedSubPage === 'gdrive' ||
       requestedSubPage === 's3' ||
       requestedSubPage === 'onedrive' ||
@@ -260,7 +258,13 @@ const IntegrationsPanel: React.FC = () => {
       setSubPage('gdrive');
     }
     setRequestedSubPage(null);
-  }, [requestedSubPage, setRequestedSubPage, isCloudSyncPremium, userProfilePlan]);
+  }, [
+    requestedSubPage,
+    setRequestedSubPage,
+    isCloudSyncPremium,
+    userProfilePlan,
+    standaloneWebDAV,
+  ]);
 
   // Sub-page wrapper matches the list-view's `my-4 w-full` so the
   // SubPageHeader's "Integrations" label lands at the exact same Y position
@@ -836,10 +840,10 @@ const IntegrationsPanel: React.FC = () => {
               icon={RiCloudLine}
               title={_('WebDAV')}
               status={webdavStatus}
-              badge={premiumBadge}
+              badge={standaloneWebDAV ? undefined : premiumBadge}
               checked={!!settings.webdav?.enabled}
               canToggle={canToggleCloudProvider({
-                isPremium: isCloudSyncPremium,
+                isPremium: standaloneWebDAV || isCloudSyncPremium,
                 isConfigured: webdavConfigured,
                 isEnabled: !!settings.webdav?.enabled,
               })}

@@ -451,7 +451,7 @@ export const listDirectory = async (
  */
 export class WebDAVRequestError extends Error {
   status?: number;
-  code?: 'NOT_FOUND' | 'AUTH_FAILED' | 'NETWORK';
+  code?: 'NOT_FOUND' | 'AUTH_FAILED' | 'NETWORK' | 'CONFLICT';
 
   constructor(message: string, status?: number, code?: WebDAVRequestError['code']) {
     super(message);
@@ -461,11 +461,20 @@ export class WebDAVRequestError extends Error {
   }
 }
 
+// Require a non-empty strong entity-tag: DQUOTE + 1+ etagc + DQUOTE.
+// etagc = %x21 / %x23-7E / obs-text (%x80-FF). Rejects weak tags (`W/`/`w/`),
+// empty opaque tags (`""`), wildcards (`*`), unquoted tags, whitespace,
+// control characters, and embedded double quotes.
+const STRONG_ETAG_RE = /^"[\x21\x23-\x7E\x80-\xFF]+"$/;
+
+export const isStrongETag = (value: unknown): value is string =>
+  typeof value === 'string' && STRONG_ETAG_RE.test(value);
+
 const requestWithMethod = async (
   config: WebDAVConfig,
   path: string,
   method: string,
-  init: { headers?: Record<string, string>; body?: BodyInit | null } = {},
+  init: { headers?: Record<string, string>; body?: BodyInit | null; maxAttempts?: number } = {},
 ): Promise<Response> => {
   const url = buildUrl(config.serverUrl, path);
   const fetchFn = getFetch();
@@ -476,7 +485,7 @@ const requestWithMethod = async (
   // PUT bodies here are replayable strings/ArrayBuffers; MKCOL is idempotent
   // (an already-created collection returns 405). Bound transient retries so a
   // deadlock or brief outage does not abandon the item after one request.
-  const attempts = method === 'PUT' || method === 'MKCOL' ? 3 : 1;
+  const attempts = init.maxAttempts ?? (method === 'PUT' || method === 'MKCOL' ? 3 : 1);
   for (let attempt = 0; ; attempt++) {
     try {
       const response = await fetchWithTimeout(
@@ -520,6 +529,29 @@ export const getFile = async (config: WebDAVConfig, path: string): Promise<strin
 };
 
 /**
+ * GET a file's raw text alongside its strong ETag from the same HTTP 200
+ * response. Returns `null` only on 404; any other status throws. Weak,
+ * malformed, or missing ETags remain readable with `etag` omitted.
+ */
+export const getFileVersioned = async (
+  config: WebDAVConfig,
+  path: string,
+): Promise<{ text: string; etag?: string } | null> => {
+  const response = await requestWithMethod(config, path, 'GET');
+  if (response.status === 404) return null;
+  if (response.status === 401 || response.status === 403) {
+    throw new WebDAVRequestError('Authentication failed', response.status, 'AUTH_FAILED');
+  }
+  if (response.status !== 200) {
+    throw new WebDAVRequestError(`GET failed with status ${response.status}`, response.status);
+  }
+  const rawEtag = response.headers.get('etag')?.trim();
+  const etag = isStrongETag(rawEtag) ? rawEtag : undefined;
+  const text = await response.text();
+  return etag !== undefined ? { text, etag } : { text };
+};
+
+/**
  * GET a file's binary content. Returns `null` when the server replies 404.
  */
 export const getFileBinary = async (
@@ -560,6 +592,46 @@ export const putFile = async (
   // servers also return 207 multistatus for PUT — accept that too rather
   // than fail loudly on a corner-case server quirk.
   if (![200, 201, 204, 207].includes(response.status)) {
+    throw new WebDAVRequestError(`PUT failed with status ${response.status}`, response.status);
+  }
+};
+
+/**
+ * Conditional PUT for optimistic concurrency control.
+ * - `etag === null` sends `If-None-Match: *` (create-only).
+ * - A valid strong ETag sends `If-Match: <etag>` verbatim.
+ * - Weak or otherwise invalid ETags are rejected locally without network I/O.
+ * - HTTP 412 is surfaced with `code: 'CONFLICT'`.
+ * - Never blindly retries on transient status codes or network failures.
+ */
+export const putFileConditional = async (
+  config: WebDAVConfig,
+  path: string,
+  body: string,
+  etag: string | null,
+  contentType: string = 'application/json; charset=utf-8',
+): Promise<void> => {
+  const headers: Record<string, string> = { 'Content-Type': contentType };
+  if (etag === null) {
+    headers['If-None-Match'] = '*';
+  } else if (isStrongETag(etag)) {
+    headers['If-Match'] = etag;
+  } else {
+    throw new WebDAVRequestError('Conditional PUT requires null or a valid strong ETag');
+  }
+
+  const response = await requestWithMethod(config, path, 'PUT', {
+    headers,
+    body,
+    maxAttempts: 1,
+  });
+  if (response.status === 401 || response.status === 403) {
+    throw new WebDAVRequestError('Authentication failed', response.status, 'AUTH_FAILED');
+  }
+  if (response.status === 412) {
+    throw new WebDAVRequestError('Precondition failed', response.status, 'CONFLICT');
+  }
+  if (![200, 201, 204].includes(response.status)) {
     throw new WebDAVRequestError(`PUT failed with status ${response.status}`, response.status);
   }
 };
@@ -697,4 +769,35 @@ export const deleteDirectory = async (config: WebDAVConfig, path: string): Promi
     throw new WebDAVRequestError('Authentication failed', response.status, 'AUTH_FAILED');
   }
   throw new WebDAVRequestError(`DELETE failed with status ${response.status}`, response.status);
+};
+
+/** A private staging directory keeps partial files out of book discovery,
+ * even on older clients. Never replace another writer's immutable book. */
+export const publishBookFile = async (
+  config: WebDAVConfig,
+  path: string,
+  size: number,
+  upload: (temporary: string) => Promise<void>,
+): Promise<void> => {
+  if (!Number.isSafeInteger(size) || size <= 0) throw new Error('Invalid local book size');
+  const staging = path.slice(0, path.lastIndexOf('/')) + '/uploads';
+  await mkdir(config, staging);
+  const temporary = staging + '/' + crypto.randomUUID() + '.part';
+  try {
+    await upload(temporary);
+    const remote = await headFile(config, temporary);
+    if (remote?.size !== size) throw new Error('Cannot confirm complete WebDAV upload');
+    const response = await requestWithMethod(config, temporary, 'MOVE', {
+      headers: { Destination: buildUrl(config.serverUrl, path), Overwrite: 'F' },
+    });
+    if (response.status === 401 || response.status === 403) {
+      throw new WebDAVRequestError('Authentication failed', response.status, 'AUTH_FAILED');
+    }
+    if (response.status !== 201 && response.status !== 204) {
+      throw new WebDAVRequestError('WebDAV MOVE failed', response.status);
+    }
+  } catch (error) {
+    await deleteFile(config, temporary).catch(() => {});
+    throw error;
+  }
 };

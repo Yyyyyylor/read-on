@@ -70,13 +70,21 @@ vi.mock('@/hooks/useTranslation', () => ({
 // Stable references across renders: a fresh object per call would make the
 // engine-building effect (keyed in part on `appService`/`envConfig`) refire
 // every render and loop forever.
-const envMocks = vi.hoisted(() => ({ envConfig: {}, appService: {} }));
+const envMocks = vi.hoisted(() => ({
+  envConfig: {},
+  appService: { writeFile: vi.fn(async () => {}) },
+}));
 vi.mock('@/context/EnvContext', () => ({
   useEnv: () => envMocks,
 }));
 
+const windowActiveState = vi.hoisted(() => ({
+  callback: null as ((isActive: boolean) => void) | null,
+}));
 vi.mock('@/app/reader/hooks/useWindowActiveChanged', () => ({
-  useWindowActiveChanged: () => {},
+  useWindowActiveChanged: (callback: (isActive: boolean) => void) => {
+    windowActiveState.callback = callback;
+  },
 }));
 
 const settingsState = vi.hoisted(() => ({
@@ -199,6 +207,7 @@ beforeEach(() => {
   progressState.location = 'local-loc';
   readerState.viewSettings = null;
   readerState.view = null;
+  windowActiveState.callback = null;
   pushBookConfig.mockResolvedValue(undefined);
   readBookConfig.mockResolvedValue(null);
   pushBookFile.mockResolvedValue({ uploaded: true });
@@ -631,6 +640,225 @@ describe('useFileSync book stylesheets (#8245)', () => {
       });
 
       expect(pushBookConfig).toHaveBeenCalledTimes(pushes + 1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('useFileSync dirty tracking and retry preservation', () => {
+  test('keeps dirty and retries on blur when one of two backends fails a push', async () => {
+    vi.useFakeTimers();
+    try {
+      routing.backends = ['webdav', 'gdrive'];
+      const { rerender } = renderHook(() => useFileSync('h1-view1'));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(6_000);
+      });
+      pushBookConfig.mockClear();
+      saveSettingsMock.mockClear();
+
+      pushBookConfig
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(new Error('gdrive down'));
+
+      bookDataState.config = { ...bookDataState.config, location: 'page-2', updatedAt: 2 };
+      progressState.location = 'page-2';
+      rerender();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(6_000);
+      });
+      // Both backends were attempted, webdav stamped lastSyncedAt, gdrive failed.
+      expect(pushBookConfig).toHaveBeenCalledTimes(2);
+      expect(saveSettingsMock).toHaveBeenCalledTimes(1);
+
+      // Debounce timer already fired, yet dirty must stay armed so blur retries.
+      await act(async () => {
+        windowActiveState.callback?.(false);
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(pushBookConfig).toHaveBeenCalledTimes(4);
+
+      // Once every backend has succeeded, another blur is a no-op.
+      await act(async () => {
+        windowActiveState.callback?.(false);
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(pushBookConfig).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('does not clear an edit made while an earlier push is in flight', async () => {
+    vi.useFakeTimers();
+    try {
+      routing.backends = ['webdav'];
+      const { rerender } = renderHook(() => useFileSync('h1-view1'));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(6_000);
+      });
+      pushBookConfig.mockClear();
+
+      const firstPush = Promise.withResolvers<void>();
+      pushBookConfig.mockReturnValueOnce(firstPush.promise.then(() => undefined));
+
+      bookDataState.config = { ...bookDataState.config, location: 'page-2', updatedAt: 2 };
+      progressState.location = 'page-2';
+      rerender();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_000);
+      });
+      expect(pushBookConfig).toHaveBeenCalledTimes(1);
+      expect(pushBookConfig).toHaveBeenNthCalledWith(
+        1,
+        expect.anything(),
+        expect.objectContaining({ location: 'page-2' }),
+        expect.anything(),
+      );
+
+      // Blurring while the current revision is already in flight must not duplicate the push.
+      await act(async () => {
+        windowActiveState.callback?.(false);
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(pushBookConfig).toHaveBeenCalledTimes(1);
+
+      // A new edit arrives before the first push completes.
+      bookDataState.config = { ...bookDataState.config, location: 'page-3', updatedAt: 3 };
+      progressState.location = 'page-3';
+      rerender();
+
+      // Completing the in-flight push for page-2 must not wipe out dirty for page-3.
+      await act(async () => {
+        firstPush.resolve();
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(pushBookConfig).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(6_000);
+      });
+      expect(pushBookConfig).toHaveBeenCalledTimes(2);
+      expect(pushBookConfig).toHaveBeenNthCalledWith(
+        2,
+        expect.anything(),
+        expect.objectContaining({ location: 'page-3' }),
+        expect.anything(),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('preserves pending push retry state after a failed read', async () => {
+    vi.useFakeTimers();
+    try {
+      routing.backends = ['webdav', 'gdrive'];
+      const { rerender, unmount, result } = renderHook(() => useFileSync('h1-view1'));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(6_000);
+      });
+      pushBookConfig.mockClear();
+      readBookConfig.mockClear();
+
+      // Partial push failure leaves a pending retry.
+      pushBookConfig
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(new Error('gdrive push failed'));
+      bookDataState.config = { ...bookDataState.config, location: 'page-2', updatedAt: 2 };
+      progressState.location = 'page-2';
+      rerender();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(6_000);
+      });
+      expect(pushBookConfig).toHaveBeenCalledTimes(2);
+
+      // A subsequent pull where every backend fails to read must not drop the retry state.
+      readBookConfig.mockRejectedValue(new Error('network offline'));
+      await act(async () => {
+        const merged = await result.current.pullNow();
+        expect(merged).toBe(false);
+      });
+      expect(readBookConfig).toHaveBeenCalledTimes(2);
+
+      // Closing the book still flushes the pending push retry.
+      await act(async () => {
+        unmount();
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(pushBookConfig).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('a partial read failure does not suppress window-focus pull retries or lose pending push state', async () => {
+    vi.useFakeTimers();
+    try {
+      routing.backends = ['webdav', 'gdrive'];
+      const { rerender } = renderHook(() => useFileSync('h1-view1'));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(6_000);
+      });
+      // Advance past PULL_COOLDOWN_MS (60s) so window focus can pull again.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(61_000);
+      });
+      pushBookConfig.mockClear();
+      readBookConfig.mockClear();
+
+      // Create a pending push retry (webdav ok, gdrive fails).
+      pushBookConfig
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(new Error('gdrive push failed'));
+      bookDataState.config = { ...bookDataState.config, location: 'page-2', updatedAt: 2 };
+      progressState.location = 'page-2';
+      rerender();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(6_000);
+      });
+      expect(pushBookConfig).toHaveBeenCalledTimes(2);
+
+      // Window focus pull: webdav fails to read, gdrive succeeds with noteB.
+      readBookConfig
+        .mockRejectedValueOnce(new Error('webdav read failed'))
+        .mockResolvedValueOnce(remoteConfig({ updatedAt: 3, booknotes: [noteB] }));
+      await act(async () => {
+        windowActiveState.callback?.(true);
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(readBookConfig).toHaveBeenCalledTimes(2);
+      expect(bookDataState.config.booknotes).toEqual([noteB]);
+
+      // Focusing again within the 60s cooldown still retries because webdav failed.
+      readBookConfig
+        .mockResolvedValueOnce(remoteConfig({ updatedAt: 4, booknotes: [noteA] }))
+        .mockResolvedValueOnce(null);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_000);
+        windowActiveState.callback?.(true);
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(readBookConfig).toHaveBeenCalledTimes(4);
+      expect(bookDataState.config.booknotes).toHaveLength(2);
+      expect(bookDataState.config.booknotes).toEqual(expect.arrayContaining([noteA, noteB]));
+
+      // Now that all backends succeeded reading, cooldown blocks an immediate repeat pull.
+      await act(async () => {
+        windowActiveState.callback?.(true);
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(readBookConfig).toHaveBeenCalledTimes(4);
+
+      // The pending push retry from before the pulls is still intact and flushes on blur.
+      await act(async () => {
+        windowActiveState.callback?.(false);
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(pushBookConfig).toHaveBeenCalledTimes(4);
     } finally {
       vi.useRealTimers();
     }

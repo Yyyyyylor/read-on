@@ -114,15 +114,135 @@ export const buildRemotePayload = (
   };
 };
 
-export const parseRemotePayload = (raw: string | null): RemoteBookConfig | null => {
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as RemoteBookConfig;
-    if (!parsed || parsed.schemaVersion !== 1) return null;
-    return parsed;
-  } catch {
-    return null;
+export type WireParseErrorCode =
+  | 'EMPTY_PAYLOAD'
+  | 'INVALID_JSON'
+  | 'UNSUPPORTED_SCHEMA_VERSION'
+  | 'INVALID_STRUCTURE'
+  | 'BOOK_HASH_MISMATCH';
+
+export type WireParseTarget = 'book-config' | 'library-index';
+
+/**
+ * Recognizable, payload-free error thrown when a non-null remote sync document
+ * cannot be safely parsed. Messages and fields intentionally omit raw text,
+ * `JSON.parse` error excerpts, and parsed values so user notes, book titles, or
+ * unexpected server error bodies never leak into logs or failure summaries.
+ */
+export class WireParseError extends Error {
+  readonly code: WireParseErrorCode;
+  readonly target: WireParseTarget;
+
+  constructor(code: WireParseErrorCode, target: WireParseTarget, message: string) {
+    super(message);
+    this.name = 'WireParseError';
+    this.code = code;
+    this.target = target;
   }
+}
+
+export const isWireParseError = (error: unknown): error is WireParseError =>
+  error instanceof WireParseError;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isNonEmptyString = (value: unknown): value is string =>
+  typeof value === 'string' && value.trim().length > 0;
+
+const isValidTimestamp = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0;
+
+const isOptionalNullableTimestamp = (value: unknown): boolean =>
+  value === undefined || value === null || isValidTimestamp(value);
+
+const validHash = (value: unknown): value is string =>
+  isNonEmptyString(value) && !/[\\/]/.test(value) && value !== '.' && value !== '..';
+
+const validRow = (row: unknown): row is Record<string, unknown> =>
+  isRecord(row) &&
+  isValidTimestamp(row['updatedAt']) &&
+  (row['createdAt'] === undefined || isValidTimestamp(row['createdAt'])) &&
+  isOptionalNullableTimestamp(row['deletedAt']);
+
+const parseEnvelopeRoot = (raw: string, target: WireParseTarget): Record<string, unknown> => {
+  if (!raw.trim()) throw new WireParseError('EMPTY_PAYLOAD', target, 'Empty remote sync file');
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new WireParseError('INVALID_JSON', target, 'Invalid remote sync JSON');
+  }
+  if (!isRecord(parsed) || !Number.isFinite(parsed['schemaVersion'])) {
+    throw new WireParseError('INVALID_STRUCTURE', target, 'Invalid remote sync envelope');
+  }
+  if (parsed['schemaVersion'] !== 1) {
+    throw new WireParseError(
+      'UNSUPPORTED_SCHEMA_VERSION',
+      target,
+      'Unsupported sync schema version',
+    );
+  }
+  return parsed;
+};
+
+const optionalString = (value: unknown) => value === undefined || typeof value === 'string';
+
+const validConfig = (value: unknown) => {
+  if (!isRecord(value)) return false;
+  const progress = value['progress'];
+  return (
+    (value['updatedAt'] === undefined || isValidTimestamp(value['updatedAt'])) &&
+    (progress == null ||
+      (Array.isArray(progress) && progress.length === 2 && progress.every(Number.isFinite))) &&
+    optionalString(value['location'] ?? undefined) &&
+    optionalString(value['xpointer'] ?? undefined)
+  );
+};
+
+/** Only a confirmed missing file is safe to treat as a first sync. */
+export const parseRemotePayload = (
+  raw: string | null,
+  expectedBookHash?: string,
+): RemoteBookConfig | null => {
+  if (raw === null) return null;
+  const parsed = parseEnvelopeRoot(raw, 'book-config');
+  const notes = parsed['booknotes'];
+  const packs = parsed['ttsPacks'];
+  const styles = parsed['userStylesheets'];
+  if (
+    !validHash(parsed['bookHash']) ||
+    !isValidTimestamp(parsed['updatedAt']) ||
+    !validConfig(parsed['config']) ||
+    !Array.isArray(notes) ||
+    !notes.every((n) => validRow(n) && isNonEmptyString(n['id'])) ||
+    new Set(notes.map((n) => n.id)).size !== notes.length ||
+    !optionalString(parsed['metaHash'] ?? undefined) ||
+    !optionalString(parsed['writerDeviceId']) ||
+    !optionalString(parsed['writerVersion']) ||
+    (parsed['referencePageCount'] !== undefined &&
+      !isValidTimestamp(parsed['referencePageCount'])) ||
+    (packs !== undefined &&
+      (!isRecord(packs) ||
+        !Object.values(packs).every(
+          (entries) => Array.isArray(entries) && entries.every((name) => typeof name === 'string'),
+        ))) ||
+    (styles !== undefined &&
+      (!isRecord(styles) ||
+        !optionalString(styles['userStylesheet']) ||
+        !optionalString(styles['userUIStylesheet']) ||
+        (styles['userStylesheetsUpdatedAt'] !== undefined &&
+          !isValidTimestamp(styles['userStylesheetsUpdatedAt']))))
+  )
+    throw new WireParseError('INVALID_STRUCTURE', 'book-config', 'Invalid remote book config');
+  if (expectedBookHash !== undefined && parsed['bookHash'] !== expectedBookHash) {
+    throw new WireParseError(
+      'BOOK_HASH_MISMATCH',
+      'book-config',
+      'Remote config belongs to another book',
+    );
+  }
+  return parsed as unknown as RemoteBookConfig;
 };
 
 /**
@@ -157,15 +277,41 @@ export interface RemoteLibraryIndex {
   emptyDirs?: string[];
 }
 
+const OPTIONAL_BOOK_TIMESTAMPS = [
+  'deletedAt',
+  'fileSyncDeletionRequestedAt',
+  'groupUpdatedAt',
+  'readingStatusUpdatedAt',
+  'metadataUpdatedAt',
+  'coverUpdatedAt',
+  'uploadedAt',
+  'downloadedAt',
+  'coverDownloadedAt',
+  'absDownloadedAt',
+  'syncedAt',
+  'lastUpdated',
+] as const;
+
 export const parseRemoteLibraryIndex = (raw: string | null): RemoteLibraryIndex | null => {
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as RemoteLibraryIndex;
-    if (parsed && parsed.schemaVersion === 1) return parsed;
-  } catch {
-    // Ignore parse errors — a malformed index is treated as "no index".
-  }
-  return null;
+  if (raw === null) return null;
+  const parsed = parseEnvelopeRoot(raw, 'library-index');
+  const books = parsed['books'];
+  if (
+    !isValidTimestamp(parsed['updatedAt']) ||
+    !Array.isArray(books) ||
+    !books.every(
+      (b) =>
+        validRow(b) &&
+        validHash(b['hash']) &&
+        OPTIONAL_BOOK_TIMESTAMPS.every((field) => isOptionalNullableTimestamp(b[field])),
+    ) ||
+    new Set(books.map((b) => b.hash)).size !== books.length ||
+    ![parsed['uploadedHashes'], parsed['emptyDirs']].every(
+      (list) => list === undefined || (Array.isArray(list) && list.every(validHash)),
+    )
+  )
+    throw new WireParseError('INVALID_STRUCTURE', 'library-index', 'Invalid remote library index');
+  return parsed as unknown as RemoteLibraryIndex;
 };
 
 /**

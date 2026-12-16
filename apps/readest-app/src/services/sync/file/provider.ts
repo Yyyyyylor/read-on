@@ -55,6 +55,12 @@ export interface FileSyncProvider {
 
   /** GET text. Resolves `null` when the path doesn't exist (404). */
   readText(path: string): Promise<string | null>;
+  /**
+   * Optional versioned GET text. Resolves `null` when the path doesn't exist
+   * (404); on success returns the raw text and a strong ETag from the same
+   * response (omitted when absent or weak).
+   */
+  readVersionedText?(path: string): Promise<{ text: string; etag?: string } | null>;
   /** GET binary. Resolves `null` when the path doesn't exist (404). */
   readBinary(path: string): Promise<ArrayBuffer | null>;
   /** HEAD probe. Resolves `null` when the path doesn't exist (404). */
@@ -64,6 +70,19 @@ export interface FileSyncProvider {
 
   /** PUT text. Call {@link ensureDir} for the parent directories first. */
   writeText(path: string, body: string, contentType?: string): Promise<void>;
+  /**
+   * Optional conditional PUT text for optimistic concurrency control.
+   * `etag === null` requires the target not to exist (create-only);
+   * a strong ETag requires the remote version to match. Rejects with
+   * {@link FileSyncError} `CONFLICT` on precondition failure (e.g. HTTP 412).
+   */
+  writeConditionalText?(path: string, body: string, etag: string | null): Promise<void>;
+  /** Stage an immutable book and publish only after validating the uploaded size. */
+  publishBookFile?(
+    path: string,
+    size: number,
+    upload: (temporary: string) => Promise<void>,
+  ): Promise<void>;
   /** PUT binary. Call {@link ensureDir} for the parent directories first. */
   writeBinary(path: string, body: ArrayBuffer, contentType?: string): Promise<void>;
 

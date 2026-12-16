@@ -82,10 +82,24 @@ export const withTransferLog = (
 
   return {
     rootPath: provider.rootPath,
+    publishBookFile: provider.publishBookFile?.bind(provider),
     head: (path) => provider.head(path),
     list: (path) => provider.list(path),
     ensureDir: (paths) => provider.ensureDir(paths),
     readText: (path) => track(path, 'download', () => provider.readText(path)),
+    ...(provider.readVersionedText && {
+      readVersionedText: (path: string) =>
+        track(path, 'download', () => provider.readVersionedText!(path)),
+    }),
+    ...(provider.writeConditionalText && {
+      writeConditionalText: (path: string, body: string, etag: string | null) =>
+        track(
+          path,
+          'upload',
+          () => provider.writeConditionalText!(path, body, etag),
+          new TextEncoder().encode(body).byteLength,
+        ),
+    }),
     readBinary: (path) => track(path, 'download', () => provider.readBinary(path)),
     writeText: (path, body, contentType) =>
       track(

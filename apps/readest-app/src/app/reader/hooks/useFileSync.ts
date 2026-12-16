@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { v4 as uuidv4 } from 'uuid';
+import { preserveNoteRevisions } from '@/services/sync/file/noteRecovery';
 import { useEnv } from '@/context/EnvContext';
 import { useBookDataStore } from '@/store/bookDataStore';
 import { useReaderStore } from '@/store/readerStore';
@@ -136,10 +137,23 @@ export const useFileSync = (bookKey: string) => {
     [settings, userProfilePlan],
   );
 
-  /** Flips true on the first local change after a push, false right before each push. */
-  const dirtyRef = useRef(false);
-  /** Last successful pull timestamp; gates window-focus and open-book pulls. */
+  /**
+   * Monotonic local-edit revision vs. last revision pushed to EVERY eligible
+   * backend. Tracking revisions instead of a boolean ensures:
+   *  - one backend succeeding while a sibling fails never clears dirty;
+   *  - an in-flight push completing never clears edits made while it ran.
+   */
+  const dirtyVersionRef = useRef(0);
+  const syncedVersionRef = useRef(0);
+  const inFlightPushVersionsRef = useRef<number[]>([]);
+  const isDirty = useCallback(() => dirtyVersionRef.current > syncedVersionRef.current, []);
+  const markDirty = useCallback(() => {
+    dirtyVersionRef.current += 1;
+  }, []);
+  /** Last fully successful pull timestamp; gates window-focus and open-book pulls. */
   const lastPulledAtRef = useRef(0);
+  /** Last timestamp a pull applied merged config; suppresses false booknote-edit triggers. */
+  const lastPullAppliedAtRef = useRef(0);
   const hasPulledOnce = useRef(false);
   /** Backends whose book binary this instance already pushed. */
   const fileSyncedRef = useRef(new Set<FileSyncBackendKind>());
@@ -161,7 +175,9 @@ export const useFileSync = (bookKey: string) => {
     fileSyncedRef.current.clear();
     coverSyncedRef.current.clear();
     lastPulledAtRef.current = 0;
-    dirtyRef.current = false;
+    lastPullAppliedAtRef.current = 0;
+    dirtyVersionRef.current += 1;
+    syncedVersionRef.current = dirtyVersionRef.current;
     authNotifiedRef.current.clear();
   }, [activeKindsKey]);
 
@@ -323,36 +339,56 @@ export const useFileSync = (bookKey: string) => {
   const pushNow = useCallback(async () => {
     if (!isReady) return;
     if (useReaderStore.getState().getViewState(bookKey)?.previewMode) return;
+    const pushVersion = dirtyVersionRef.current;
     const config = getConfig(bookKey);
     const book = getBookData(bookKey)?.book;
     if (!config || !book) return;
 
     const pushedKinds: FileSyncBackendKind[] = [];
-    for (const { kind, engine } of engines) {
-      if (!allowsPush(kind)) continue;
-      const ps = sliceFor(kind);
-      const wantProgress = ps?.syncProgress ?? true;
-      const wantNotes = ps?.syncNotes ?? true;
-      if (!wantProgress && !wantNotes) continue;
-      try {
-        await engine.pushBookConfig(book, config, ensureDeviceId(kind));
-        recordFlow({ ...flowOf(kind, wantProgress), direction: 'push', bookTitle: book.title });
-        // This backend's session is proven live — clear its own expired-auth
-        // notice without touching a sibling's (still-expired) one.
-        authNotifiedRef.current.delete(kind);
-        pushedKinds.push(kind);
-      } catch (e) {
-        recordFlow({
-          ...flowOf(kind, wantProgress),
-          direction: 'push',
-          bookTitle: book.title,
-          error: describeError(e),
-        });
-        handleSyncError(kind, 'file sync push failed', e);
+    let hadFailure = false;
+    inFlightPushVersionsRef.current.push(pushVersion);
+    try {
+      for (const { kind, engine } of engines) {
+        if (!allowsPush(kind)) continue;
+        const ps = sliceFor(kind);
+        const wantProgress = ps?.syncProgress ?? true;
+        const wantNotes = ps?.syncNotes ?? true;
+        if (!wantProgress && !wantNotes) continue;
+        try {
+          await engine.pushBookConfig(book, config, ensureDeviceId(kind));
+          recordFlow({ ...flowOf(kind, wantProgress), direction: 'push', bookTitle: book.title });
+          // This backend's session is proven live — clear its own expired-auth
+          // notice without touching a sibling's (still-expired) one.
+          authNotifiedRef.current.delete(kind);
+          pushedKinds.push(kind);
+        } catch (e) {
+          hadFailure = true;
+          recordFlow({
+            ...flowOf(kind, wantProgress),
+            direction: 'push',
+            bookTitle: book.title,
+            error: describeError(e),
+          });
+          handleSyncError(kind, 'file sync push failed', e);
+        }
       }
+      if (hadFailure) {
+        // Keep dirty (or arm it if pushNow was invoked directly while clean)
+        // unless a newer push has already succeeded for every backend.
+        if (
+          pushVersion >= syncedVersionRef.current &&
+          dirtyVersionRef.current <= syncedVersionRef.current
+        ) {
+          dirtyVersionRef.current = syncedVersionRef.current + 1;
+        }
+      } else if (pushedKinds.length > 0) {
+        syncedVersionRef.current = Math.max(syncedVersionRef.current, pushVersion);
+      }
+    } finally {
+      const idx = inFlightPushVersionsRef.current.indexOf(pushVersion);
+      if (idx !== -1) inFlightPushVersionsRef.current.splice(idx, 1);
     }
     if (pushedKinds.length > 0) {
-      dirtyRef.current = false;
       await updateLastSyncedAt(pushedKinds, Date.now());
     }
   }, [
@@ -466,6 +502,7 @@ export const useFileSync = (bookKey: string) => {
       wantNotes: boolean;
       remote: RemoteBookConfig | null;
     }[] = [];
+    let hadPullFailure = false;
     for (const { kind, engine } of engines) {
       if (!allowsPull(kind)) continue;
       const ps = sliceFor(kind);
@@ -474,10 +511,10 @@ export const useFileSync = (bookKey: string) => {
       if (!wantProgress && !wantNotes) continue;
       try {
         const remote = await engine.readBookConfig(book);
-        lastPulledAtRef.current = Date.now();
         authNotifiedRef.current.delete(kind);
         pulled.push({ kind, wantProgress, wantNotes, remote });
       } catch (error) {
+        hadPullFailure = true;
         reportPullError(kind, wantProgress, error);
       }
     }
@@ -497,6 +534,17 @@ export const useFileSync = (bookKey: string) => {
       const before = working;
       try {
         if (remote) {
+          if (kind === 'webdav' && wantNotes && appService && remote.booknotes?.length) {
+            const revision = dirtyVersionRef.current;
+            await preserveNoteRevisions(
+              appService,
+              book.hash,
+              before.booknotes ?? [],
+              remote.booknotes,
+            );
+            // Don't apply a stale merge over an edit made during the local backup.
+            if (revision !== dirtyVersionRef.current) return false;
+          }
           const { config: merged, notes } = mergeBookConfig(before, remote);
           // Mask opt-outs before the next backend can inherit their data.
           if (!wantProgress) {
@@ -516,8 +564,12 @@ export const useFileSync = (bookKey: string) => {
           count: remote && configChanged(before, working) ? 1 : 0,
         });
       } catch (error) {
+        hadPullFailure = true;
         reportPullError(kind, wantProgress, error);
       }
+    }
+    if (!hadPullFailure && pulled.length > 0) {
+      lastPulledAtRef.current = Date.now();
     }
     if (!applied) return false;
 
@@ -556,6 +608,7 @@ export const useFileSync = (bookKey: string) => {
       setViewSettings(bookKey, viewSettings);
       getView(bookKey)?.renderer.setStyles?.(getStyles(viewSettings));
     }
+    lastPullAppliedAtRef.current = Date.now();
     setConfig(bookKey, working);
     // Parity with the native cloud sync (and KOSync): a merged remote position
     // has to move the LIVE view, not just the stored config. Writing the config
@@ -596,6 +649,7 @@ export const useFileSync = (bookKey: string) => {
     setViewSettings,
     setConfig,
     saveConfig,
+    appService,
     allowsPull,
     sliceFor,
     updateLastSyncedAt,
@@ -615,16 +669,27 @@ export const useFileSync = (bookKey: string) => {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const debouncedPush = useCallback(
     debounce(() => {
-      if (!dirtyRef.current) return;
+      if (!isDirty()) return;
       syncRefs.current.pushNow();
     }, PUSH_DEBOUNCE_MS),
-    [],
+    [isDirty],
   );
 
   const markDirtyAndSchedule = useCallback(() => {
-    dirtyRef.current = true;
+    markDirty();
     debouncedPush();
-  }, [debouncedPush]);
+  }, [markDirty, debouncedPush]);
+
+  const flushPendingPush = useCallback(() => {
+    if (debouncedPush.pending()) {
+      debouncedPush.flush();
+    } else if (
+      isDirty() &&
+      !inFlightPushVersionsRef.current.some((v) => v >= dirtyVersionRef.current)
+    ) {
+      void syncRefs.current.pushNow();
+    }
+  }, [debouncedPush, isDirty]);
 
   // Pull once on book open (waiting for a known location), then push if the
   // remote was empty so the per-book directory is created on first use. The
@@ -638,12 +703,12 @@ export const useFileSync = (bookKey: string) => {
     (async () => {
       const merged = await syncRefs.current.pullNow();
       if (!merged) {
-        dirtyRef.current = true;
+        markDirty();
         await syncRefs.current.pushNow();
       }
       await Promise.all([syncRefs.current.pushBookCoverNow(), syncRefs.current.pushBookFileNow()]);
     })();
-  }, [isReady, progress?.location]);
+  }, [isReady, progress?.location, markDirty]);
 
   // Auto-push on progress changes (debounced; the dirty check short-circuits).
   useEffect(() => {
@@ -674,7 +739,7 @@ export const useFileSync = (bookKey: string) => {
   useEffect(() => {
     if (!isReady) return;
     // The first render after a pull populates booknotes; don't treat as an edit.
-    if (Date.now() - lastPulledAtRef.current < 1_000) return;
+    if (Date.now() - lastPullAppliedAtRef.current < 1_000) return;
     markDirtyAndSchedule();
   }, [isReady, booknoteFingerprint, markDirtyAndSchedule]);
 
@@ -682,10 +747,10 @@ export const useFileSync = (bookKey: string) => {
   useEffect(() => {
     const handlePush = (event: CustomEvent) => {
       if (event.detail?.bookKey && event.detail.bookKey !== bookKey) return;
-      dirtyRef.current = true;
+      markDirty();
       fileSyncedRef.current.clear();
       coverSyncedRef.current.clear();
-      debouncedPush.flush();
+      flushPendingPush();
       syncRefs.current.pushBookFileNow();
       syncRefs.current.pushBookCoverNow();
     };
@@ -703,7 +768,7 @@ export const useFileSync = (bookKey: string) => {
       eventDispatcher.off('pull-file-sync', handlePull);
       eventDispatcher.off('flush-file-sync', handlePush);
     };
-  }, [bookKey, debouncedPush]);
+  }, [bookKey, markDirty, flushPendingPush]);
 
   // Window blur ⇒ push pending changes. Window focus ⇒ pull (cooldown-gated).
   useWindowActiveChanged((isActive) => {
@@ -711,17 +776,17 @@ export const useFileSync = (bookKey: string) => {
     if (isActive) {
       if (Date.now() - lastPulledAtRef.current < PULL_COOLDOWN_MS) return;
       syncRefs.current.pullNow();
-    } else if (dirtyRef.current) {
-      debouncedPush.flush();
+    } else if (isDirty()) {
+      flushPendingPush();
     }
   });
 
-  // Flush any pending debounced push when the hook unmounts (book closed).
+  // Flush any pending debounced push (or failed retry) when the hook unmounts (book closed).
   useEffect(() => {
     return () => {
-      debouncedPush.flush();
+      flushPendingPush();
     };
-  }, [debouncedPush]);
+  }, [flushPendingPush]);
 
   return { pushNow, pullNow };
 };

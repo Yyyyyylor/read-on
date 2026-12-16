@@ -44,6 +44,7 @@ import IntegrationsPanel from '@/components/settings/IntegrationsPanel';
 const premiumRows = ['Google Drive', 'WebDAV', 'S3 Storage', 'OneDrive', 'iCloud'];
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   cleanup();
   push.mockClear();
   auth.user = null;
@@ -64,4 +65,12 @@ describe('IntegrationsPanel premium cloud-sync rows', () => {
     expect(push).toHaveBeenCalledTimes(1);
     expect(push.mock.calls[0]![0]).toMatch(/^\/user\?redirect=/);
   });
+});
+
+it('opens native WebDAV settings while signed out', () => {
+  vi.stubEnv('NEXT_PUBLIC_READ_ON_WEBDAV', 'true');
+  render(<IntegrationsPanel />);
+  fireEvent.click(screen.getByRole('button', { name: 'WebDAV' }));
+  expect(push).not.toHaveBeenCalled();
+  expect(screen.getByText('Server URL')).toBeDefined();
 });

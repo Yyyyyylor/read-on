@@ -157,16 +157,24 @@ export interface CloudSyncGate {
   paused: boolean;
 }
 
+// The native fork connects directly to the user's own server. Keep this
+// separate from the global self-hosting flag and other provider entitlements.
+export const isStandaloneWebDAV = () => process.env['NEXT_PUBLIC_READ_ON_WEBDAV'] === 'true';
+
 export const resolveCloudSyncGate = (
   settings: SystemSettings | null | undefined,
   plan: UserPlan = cachedUserPlan,
   customizationPurchased: boolean = cachedCustomizationPurchased,
 ): CloudSyncGate => {
   const backends = getEnabledFileSyncBackends(settings);
+  const paused = backends.length > 0 && !isCloudSyncAllowed(plan, customizationPurchased);
+  if (paused && isStandaloneWebDAV() && backends.includes('webdav')) {
+    return { readest: isReadestCloudEnabled(settings), backends: ['webdav'], paused: false };
+  }
   return {
     readest: isReadestCloudEnabled(settings),
     backends,
-    paused: backends.length > 0 && !isCloudSyncAllowed(plan, customizationPurchased),
+    paused,
   };
 };
 

@@ -1,3 +1,4 @@
+import { preserveNoteRevisions } from './noteRecovery';
 import { Book } from '@/types/book';
 import { AppService, BaseDir } from '@/types/system';
 import { SystemSettings } from '@/types/settings';
@@ -65,6 +66,8 @@ export const createAppLocalStore = ({
   settings: SystemSettings;
   envConfig: EnvConfigType;
 }): LocalStore => ({
+  preserveNoteRevisions: (hash, local, remote) =>
+    preserveNoteRevisions(appService, hash, local, remote),
   loadConfig: (book) => appService.loadBookConfig(book, settings),
   saveBookConfig: (book, config) => appService.saveBookConfig(book, config, settings),
 

@@ -1,4 +1,4 @@
-import { Book, BookConfig } from '@/types/book';
+import { Book, BookConfig, BookNote } from '@/types/book';
 
 /** A buffered file payload + its byte length (for the HEAD-vs-local probe). */
 export interface BookBytes {
@@ -20,6 +20,7 @@ export interface BookBytes {
  *     resolving on-disk paths for streaming, and mutating the local library).
  */
 export interface LocalStore {
+  preserveNoteRevisions?(hash: string, local: BookNote[], remote: BookNote[]): Promise<void>;
   /** Load a book's local config (progress + booknotes), or null if none. */
   loadConfig(book: Book): Promise<BookConfig | null>;
   /** Persist a (merged) config to local disk. */

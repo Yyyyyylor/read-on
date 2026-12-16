@@ -317,3 +317,18 @@ describe('resolveCloudSyncGate — cached customization entitlement', () => {
     expect(isCloudSyncAllowed).toHaveBeenCalledWith('free', false);
   });
 });
+
+test('standalone WebDAV does not start other paused backends', () => {
+  vi.stubEnv('NEXT_PUBLIC_READ_ON_WEBDAV', 'true');
+  try {
+    vi.mocked(isCloudSyncAllowed).mockReturnValue(false);
+    const settings = makeSettings({
+      webdav: { enabled: true },
+      googleDrive: { enabled: true },
+    } as Partial<SystemSettings>);
+    expect(getActiveFileSyncBackends(settings, 'free')).toEqual(['webdav']);
+    expect(isReadestCloudEnabled(settings)).toBe(false);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

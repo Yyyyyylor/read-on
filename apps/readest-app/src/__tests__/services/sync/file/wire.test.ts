@@ -2,9 +2,13 @@
 import { describe, expect, test } from 'vitest';
 import {
   buildRemotePayload,
+  isWireParseError,
   parseRemotePayload,
   parseRemoteLibraryIndex,
   stripDeviceLocalFields,
+  WireParseError,
+  type WireParseErrorCode,
+  type WireParseTarget,
 } from '@/services/sync/file/wire';
 import type { Book, BookConfig } from '@/types/book';
 
@@ -121,23 +125,409 @@ describe('wire envelope (frozen)', () => {
     expect(parseRemotePayload(JSON.stringify(p))?.ttsPacks).toEqual({ webdav: ['3-a.mp3'] });
   });
 
-  test('parseRemotePayload rejects null / non-JSON / wrong schema', () => {
+  const expectWireParseError = (
+    fn: () => unknown,
+    code: WireParseErrorCode,
+    target: WireParseTarget,
+    forbiddenSubstrings: string[] = [],
+  ): WireParseError => {
+    let caught: unknown;
+    try {
+      fn();
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(WireParseError);
+    expect(isWireParseError(caught)).toBe(true);
+    const err = caught as WireParseError;
+    expect(err.name).toBe('WireParseError');
+    expect(err.code).toBe(code);
+    expect(err.target).toBe(target);
+    expect(err.cause).toBeUndefined();
+    const serialized = `${err.message}\n${JSON.stringify(err)}`;
+    for (const secret of forbiddenSubstrings) {
+      expect(serialized).not.toContain(secret);
+    }
+    return err;
+  };
+
+  test('parseRemotePayload returns null only for null and throws on empty / malformed / wrong schema', () => {
+    expect(isWireParseError(new Error('plain'))).toBe(false);
+    expect(isWireParseError(null)).toBe(false);
     expect(parseRemotePayload(null)).toBeNull();
-    expect(parseRemotePayload('not json')).toBeNull();
-    expect(parseRemotePayload(JSON.stringify({ schemaVersion: 2 }))).toBeNull();
-    const ok = parseRemotePayload(JSON.stringify(buildRemotePayload(book, config, 'd')));
+    expect(parseRemotePayload(null, 'h1')).toBeNull();
+
+    expectWireParseError(() => parseRemotePayload(''), 'EMPTY_PAYLOAD', 'book-config');
+    expectWireParseError(() => parseRemotePayload('   \n\t '), 'EMPTY_PAYLOAD', 'book-config');
+    expectWireParseError(
+      () => parseRemotePayload('not json SECRET_HTML_TOKEN'),
+      'INVALID_JSON',
+      'book-config',
+      ['SECRET_HTML_TOKEN', 'not json'],
+    );
+    expectWireParseError(
+      () => parseRemotePayload('{"schemaVersion":1'),
+      'INVALID_JSON',
+      'book-config',
+    );
+    expectWireParseError(
+      () => parseRemotePayload(JSON.stringify({ schemaVersion: 2, secret: 'SECRET_V2_NOTE' })),
+      'UNSUPPORTED_SCHEMA_VERSION',
+      'book-config',
+      ['SECRET_V2_NOTE'],
+    );
+    expectWireParseError(
+      () => parseRemotePayload(JSON.stringify({ schemaVersion: 0 })),
+      'UNSUPPORTED_SCHEMA_VERSION',
+      'book-config',
+    );
+
+    const raw = JSON.stringify(buildRemotePayload(book, config, 'd'));
+    const ok = parseRemotePayload(raw);
     expect(ok?.bookHash).toBe('h1');
+    const okWithExpected = parseRemotePayload(raw, 'h1');
+    expect(okWithExpected?.bookHash).toBe('h1');
   });
 
-  test('parseRemoteLibraryIndex rejects null / malformed / wrong schema', () => {
+  test('parseRemotePayload rejects mismatched expectedBookHash without leaking hashes', () => {
+    const raw = JSON.stringify(
+      buildRemotePayload({ ...book, hash: 'REMOTE_SECRET_HASH_1' }, config, 'd'),
+    );
+    expectWireParseError(
+      () => parseRemotePayload(raw, 'EXPECTED_SECRET_HASH_2'),
+      'BOOK_HASH_MISMATCH',
+      'book-config',
+      ['REMOTE_SECRET_HASH_1', 'EXPECTED_SECRET_HASH_2'],
+    );
+  });
+
+  test('parseRemotePayload validates root, required containers, identifiers, timestamps, and optional fields', () => {
+    const valid = buildRemotePayload(book, config, 'dev-1');
+
+    // Non-object JSON roots (including JSON "null") never masquerade as absence.
+    for (const nonObject of ['null', '[]', '123', '"hello"', 'true']) {
+      expectWireParseError(() => parseRemotePayload(nonObject), 'INVALID_STRUCTURE', 'book-config');
+    }
+
+    // Missing or non-numeric schemaVersion.
+    for (const badVersion of [undefined, null, '1', {}, []]) {
+      expectWireParseError(
+        () => parseRemotePayload(JSON.stringify({ ...valid, schemaVersion: badVersion })),
+        'INVALID_STRUCTURE',
+        'book-config',
+      );
+    }
+
+    // Missing or blank bookHash.
+    for (const badHash of [undefined, null, '', '   ', 42]) {
+      expectWireParseError(
+        () => parseRemotePayload(JSON.stringify({ ...valid, bookHash: badHash })),
+        'INVALID_STRUCTURE',
+        'book-config',
+      );
+    }
+
+    // Invalid top-level updatedAt (including JSON overflow to Infinity).
+    for (const badTs of [undefined, null, -1, '42', true, {}]) {
+      expectWireParseError(
+        () => parseRemotePayload(JSON.stringify({ ...valid, updatedAt: badTs })),
+        'INVALID_STRUCTURE',
+        'book-config',
+      );
+    }
+    expectWireParseError(
+      () =>
+        parseRemotePayload(
+          '{"schemaVersion":1,"bookHash":"h1","config":{},"booknotes":[],"updatedAt":1e309}',
+        ),
+      'INVALID_STRUCTURE',
+      'book-config',
+    );
+
+    // Required containers: config object and booknotes array.
+    for (const badConfig of [undefined, null, [], 'cfg', 123]) {
+      expectWireParseError(
+        () => parseRemotePayload(JSON.stringify({ ...valid, config: badConfig })),
+        'INVALID_STRUCTURE',
+        'book-config',
+      );
+    }
+    for (const badConfigTs of [null, -1, '42', {}]) {
+      expectWireParseError(
+        () =>
+          parseRemotePayload(
+            JSON.stringify({ ...valid, config: { ...valid.config, updatedAt: badConfigTs } }),
+          ),
+        'INVALID_STRUCTURE',
+        'book-config',
+      );
+    }
+    for (const badNotes of [undefined, null, {}, 'notes', 123]) {
+      expectWireParseError(
+        () => parseRemotePayload(JSON.stringify({ ...valid, booknotes: badNotes })),
+        'INVALID_STRUCTURE',
+        'book-config',
+      );
+    }
+
+    // Booknote record shape, id, and timestamps.
+    const baseNote = {
+      id: 'n1',
+      type: 'annotation',
+      cfi: 'epubcfi(/6/2)',
+      note: 'PRIVATE_NOTE_TEXT_999',
+      createdAt: 10,
+      updatedAt: 20,
+    };
+    for (const badNote of [
+      null,
+      'str',
+      [],
+      { ...baseNote, id: '' },
+      { ...baseNote, id: '   ' },
+      { ...baseNote, id: undefined },
+      { ...baseNote, id: 123 },
+      { ...baseNote, updatedAt: undefined },
+      { ...baseNote, updatedAt: -1 },
+      { ...baseNote, updatedAt: '20' },
+      { ...baseNote, createdAt: null },
+      { ...baseNote, createdAt: -5 },
+      { ...baseNote, createdAt: '10' },
+      { ...baseNote, deletedAt: -1 },
+      { ...baseNote, deletedAt: '30' },
+    ]) {
+      expectWireParseError(
+        () => parseRemotePayload(JSON.stringify({ ...valid, booknotes: [badNote] })),
+        'INVALID_STRUCTURE',
+        'book-config',
+        ['PRIVATE_NOTE_TEXT_999'],
+      );
+    }
+
+    // Optional v1 envelope fields reject corrupt types.
+    for (const patch of [
+      { metaHash: 123 },
+      { writerDeviceId: 123 },
+      { writerVersion: 123 },
+      { referencePageCount: -1 },
+      { referencePageCount: '350' },
+      { ttsPacks: null },
+      { ttsPacks: [] },
+      { ttsPacks: { webdav: [123] } },
+      { userStylesheets: null },
+      { userStylesheets: [] },
+      { userStylesheets: { userStylesheet: 123 } },
+      { userStylesheets: { userUIStylesheet: false } },
+      { userStylesheets: { userStylesheetsUpdatedAt: -1 } },
+      { userStylesheets: { userStylesheetsUpdatedAt: '200' } },
+    ]) {
+      expectWireParseError(
+        () => parseRemotePayload(JSON.stringify({ ...valid, ...patch })),
+        'INVALID_STRUCTURE',
+        'book-config',
+      );
+    }
+  });
+
+  test('parseRemotePayload stays v1 compatible with minimal and additive payloads', () => {
+    const legacyV1 = {
+      schemaVersion: 1,
+      bookHash: 'h1',
+      config: {},
+      booknotes: [
+        {
+          id: 'n1',
+          type: 'bookmark',
+          cfi: 'epubcfi(/6/2)',
+          note: '',
+          updatedAt: 0,
+          deletedAt: null,
+        },
+        {
+          id: 'n2',
+          type: 'annotation',
+          cfi: 'epubcfi(/6/4)',
+          note: 'tombstone',
+          createdAt: 10,
+          updatedAt: 20,
+          deletedAt: 30,
+        },
+      ],
+      updatedAt: 0,
+      futureAdditiveField: { enabled: true },
+    };
+    const parsed = parseRemotePayload(JSON.stringify(legacyV1), 'h1');
+    expect(parsed).toEqual(legacyV1);
+  });
+
+  test('parseRemoteLibraryIndex returns null only for null and throws on empty / malformed / wrong schema', () => {
     expect(parseRemoteLibraryIndex(null)).toBeNull();
-    expect(parseRemoteLibraryIndex('{')).toBeNull();
-    expect(parseRemoteLibraryIndex(JSON.stringify({ schemaVersion: 9, books: [] }))).toBeNull();
+
+    expectWireParseError(() => parseRemoteLibraryIndex(''), 'EMPTY_PAYLOAD', 'library-index');
+    expectWireParseError(
+      () => parseRemoteLibraryIndex('  \r\n '),
+      'EMPTY_PAYLOAD',
+      'library-index',
+    );
+    expectWireParseError(
+      () => parseRemoteLibraryIndex('{ SECRET_INDEX_BODY'),
+      'INVALID_JSON',
+      'library-index',
+      ['SECRET_INDEX_BODY'],
+    );
+    expectWireParseError(
+      () =>
+        parseRemoteLibraryIndex(
+          JSON.stringify({ schemaVersion: 9, books: [{ hash: 'h1', title: 'SECRET_TITLE' }] }),
+        ),
+      'UNSUPPORTED_SCHEMA_VERSION',
+      'library-index',
+      ['SECRET_TITLE'],
+    );
+    expectWireParseError(
+      () => parseRemoteLibraryIndex(JSON.stringify({ schemaVersion: 0, books: [], updatedAt: 1 })),
+      'UNSUPPORTED_SCHEMA_VERSION',
+      'library-index',
+    );
+
     const ok = parseRemoteLibraryIndex(
       JSON.stringify({ schemaVersion: 1, books: [book], updatedAt: 5 }),
     );
     expect(ok?.books).toHaveLength(1);
     expect(ok?.updatedAt).toBe(5);
+  });
+
+  test('parseRemoteLibraryIndex validates root, required containers, book hashes, timestamps, and optional arrays', () => {
+    const validIndex = {
+      schemaVersion: 1,
+      books: [book],
+      updatedAt: 5,
+    };
+
+    // Non-object JSON roots (including JSON "null") never return null.
+    for (const nonObject of ['null', '[]', '123', '"idx"', 'false']) {
+      expectWireParseError(
+        () => parseRemoteLibraryIndex(nonObject),
+        'INVALID_STRUCTURE',
+        'library-index',
+      );
+    }
+
+    // Missing or non-numeric schemaVersion.
+    for (const badVersion of [undefined, null, '1', {}]) {
+      expectWireParseError(
+        () => parseRemoteLibraryIndex(JSON.stringify({ ...validIndex, schemaVersion: badVersion })),
+        'INVALID_STRUCTURE',
+        'library-index',
+      );
+    }
+
+    // Invalid top-level updatedAt (including JSON overflow to Infinity).
+    for (const badTs of [undefined, null, -1, '5', false]) {
+      expectWireParseError(
+        () => parseRemoteLibraryIndex(JSON.stringify({ ...validIndex, updatedAt: badTs })),
+        'INVALID_STRUCTURE',
+        'library-index',
+      );
+    }
+    expectWireParseError(
+      () => parseRemoteLibraryIndex('{"schemaVersion":1,"books":[],"updatedAt":1e309}'),
+      'INVALID_STRUCTURE',
+      'library-index',
+    );
+
+    // Invalid books container.
+    for (const badBooks of [undefined, null, {}, 'books', 123]) {
+      expectWireParseError(
+        () => parseRemoteLibraryIndex(JSON.stringify({ ...validIndex, books: badBooks })),
+        'INVALID_STRUCTURE',
+        'library-index',
+      );
+    }
+
+    // Invalid book record, hash, or timestamps (must not leak book title).
+    const secretBook = { ...book, title: 'PRIVATE_BOOK_TITLE_789' };
+    for (const badBook of [
+      null,
+      'h1',
+      [],
+      { ...secretBook, hash: undefined },
+      { ...secretBook, hash: '' },
+      { ...secretBook, hash: '   ' },
+      { ...secretBook, hash: 123 },
+      { ...secretBook, updatedAt: undefined },
+      { ...secretBook, updatedAt: null },
+      { ...secretBook, updatedAt: -1 },
+      { ...secretBook, updatedAt: '1' },
+      { ...secretBook, createdAt: null },
+      { ...secretBook, createdAt: -1 },
+      { ...secretBook, createdAt: '1' },
+      { ...secretBook, deletedAt: -1 },
+      { ...secretBook, deletedAt: '1' },
+      { ...secretBook, groupUpdatedAt: '2' },
+      { ...secretBook, readingStatusUpdatedAt: -5 },
+      { ...secretBook, metadataUpdatedAt: {} },
+      { ...secretBook, fileSyncDeletionRequestedAt: 'bad' },
+    ]) {
+      expectWireParseError(
+        () => parseRemoteLibraryIndex(JSON.stringify({ ...validIndex, books: [badBook] })),
+        'INVALID_STRUCTURE',
+        'library-index',
+        ['PRIVATE_BOOK_TITLE_789'],
+      );
+    }
+
+    // Optional uploadedHashes / emptyDirs arrays reject corrupt shapes.
+    for (const badList of [null, {}, 'h1', [123], [''], ['   ']]) {
+      expectWireParseError(
+        () => parseRemoteLibraryIndex(JSON.stringify({ ...validIndex, uploadedHashes: badList })),
+        'INVALID_STRUCTURE',
+        'library-index',
+      );
+      expectWireParseError(
+        () => parseRemoteLibraryIndex(JSON.stringify({ ...validIndex, emptyDirs: badList })),
+        'INVALID_STRUCTURE',
+        'library-index',
+      );
+    }
+  });
+
+  test('parseRemoteLibraryIndex stays v1 compatible with empty, legacy, tombstone, and additive indexes', () => {
+    const empty = parseRemoteLibraryIndex(
+      JSON.stringify({ schemaVersion: 1, books: [], updatedAt: 0 }),
+    );
+    expect(empty).toEqual({ schemaVersion: 1, books: [], updatedAt: 0 });
+
+    const additiveIndex = {
+      schemaVersion: 1,
+      books: [
+        {
+          hash: 'h1',
+          title: 'Legacy',
+          author: 'A',
+          updatedAt: 10,
+          deletedAt: null,
+          groupUpdatedAt: null,
+          metadataUpdatedAt: 9,
+          readingStatusUpdatedAt: 8,
+        },
+        {
+          hash: 'h2',
+          title: 'Deleted',
+          author: 'B',
+          createdAt: 1,
+          updatedAt: 20,
+          deletedAt: 20,
+          fileSyncDeletionRequestedAt: 20,
+        },
+      ],
+      updatedAt: 20,
+      uploadedHashes: ['h1'],
+      emptyDirs: ['h3'],
+      futureAdditiveField: 'v1-ext',
+    };
+    const parsed = parseRemoteLibraryIndex(JSON.stringify(additiveIndex));
+    expect(parsed).toEqual(additiveIndex);
   });
 
   test('parseRemoteLibraryIndex preserves the optional uploadedHashes record (#4856)', () => {
