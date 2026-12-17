@@ -173,8 +173,6 @@ const DictionaryPopup: React.FC<DictionaryPopupProps> = ({
           goBack={state.goBack}
           onManage={onManage}
           onPin={onPin && handlePin}
-          onSpeak={state.speakWord}
-          speaking={state.isSpeaking}
           vocabularyLang={state.vocabularyLang}
           manualVocabularyOccurrence={state.manualVocabularyOccurrence}
         />

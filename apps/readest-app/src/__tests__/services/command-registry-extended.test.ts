@@ -184,11 +184,19 @@ describe('buildCommandRegistry', () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it('should include AI panel items in non-production', () => {
-    const items = buildCommandRegistry(createMockOptions());
-    const aiItems = items.filter((i) => i.panel === 'AI');
-    // In test environment (not production), AI items should be included
-    expect(aiItems.length).toBeGreaterThan(0);
+  it('finds BYOK in Integrations without exposing the upstream assistant', () => {
+    const options = createMockOptions();
+    const items = buildCommandRegistry(options);
+    expect(items.some((item) => item.panel === 'AI')).toBe(false);
+    const match = searchCommands('byok', items).find(
+      ({ item }) => item.id === 'settings.integrations.selectionAI',
+    )?.item;
+    expect(match?.panel).toBe('Integrations');
+    match!.action();
+    expect(options.openSettingsPanel).toHaveBeenCalledWith(
+      'Integrations',
+      'settings.integrations.selectionAI',
+    );
   });
 
   it('should give each settings item keywords and section', () => {

@@ -620,7 +620,7 @@ class TransferManager {
       message:
         count === 1
           ? _('Insufficient storage quota')
-          : _('{{count}} uploads failed: insufficient storage quota', { count }),
+          : _('{{count}} transfers failed: insufficient storage quota', { count }),
     });
   }
 

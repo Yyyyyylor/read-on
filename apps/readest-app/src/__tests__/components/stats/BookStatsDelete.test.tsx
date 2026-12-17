@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import ReadingStatsDialog, {
+  setReadingStatsDialogVisible,
+} from '@/components/stats/ReadingStatsDialog';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { BookStats } from '@/types/statistics';
 import { eventDispatcher } from '@/utils/event';
@@ -70,9 +73,6 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 const openBooksPage = async () => {
-  const { default: ReadingStatsDialog, setReadingStatsDialogVisible } = await import(
-    '@/components/stats/ReadingStatsDialog'
-  );
   render(<ReadingStatsDialog />);
   await act(async () => setReadingStatsDialogVisible(true));
   fireEvent.click(await screen.findByRole('button', { name: 'Statistics by Book' }));

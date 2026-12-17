@@ -38,14 +38,9 @@ import { DropdownProvider } from '@/context/DropdownContext';
 import { CommandPaletteProvider, CommandPalette } from '@/components/command-palette';
 import AtmosphereOverlay from '@/components/AtmosphereOverlay';
 import AppLockScreen from '@/components/AppLockScreen';
-import CarMediaLibraryBridge from '@/components/CarMediaLibraryBridge';
 import AppLockDialog from '@/components/settings/AppLockDialog';
-import PassphrasePrompt from '@/components/PassphrasePrompt';
 import TelemetryConsentDialog from '@/components/TelemetryConsentDialog';
-import { upgradeToKeychainIfAvailable } from '@/libs/crypto/passphrase';
-import { cryptoSession } from '@/libs/crypto/session';
 import { useAppLockStore } from '@/store/appLockStore';
-import { initSettingsSync } from '@/services/sync/replicaSettingsSync';
 
 // One-time, on first launch after this feature ships, decide how to handle
 // PostHog telemetry for the current install:
@@ -207,16 +202,6 @@ const Providers = ({ children }: { children: React.ReactNode }) => {
           salt: settings.pinCodeSalt,
           biometricUnlockEnabled: !!settings.biometricUnlockEnabled,
         });
-        // Subscribe the bundled-settings publisher to settingsStore
-        // changes, AFTER priming the publish snapshot from the just-
-        // loaded disk settings. Without this priming, the very first
-        // setSettings(disk_default) at boot (typically from library
-        // page's initLibrary) would diff every whitelisted field
-        // against `undefined`, treat them all as "new", and push the
-        // local defaults to the server with a fresh HLC — overwriting
-        // the cross-device authoritative values another device set.
-        // Idempotent — safe to call on remount.
-        initSettingsSync(settings);
       });
     }
   }, [
@@ -227,18 +212,6 @@ const Providers = ({ children }: { children: React.ReactNode }) => {
     applyEinkMode,
     initializeAppLock,
   ]);
-
-  // Sync-passphrase boot path: upgrade the passphrase store from
-  // ephemeral to OS keychain on Tauri (probe is async — must run after
-  // the platform check resolves), then attempt a silent unlock from
-  // the saved passphrase. Failures are silent — the gate prompts on
-  // first encrypted-field operation if we couldn't restore.
-  useEffect(() => {
-    void (async () => {
-      await upgradeToKeychainIfAvailable();
-      await cryptoSession.tryRestoreFromStore();
-    })();
-  }, []);
 
   useEffect(() => {
     const meta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
@@ -259,7 +232,6 @@ const Providers = ({ children }: { children: React.ReactNode }) => {
 
   return (
     <CSPostHogProvider>
-      <CarMediaLibraryBridge />
       <AuthProvider>
         <IconContext.Provider value={{ size: `${iconSize}px` }}>
           <SyncProvider>
@@ -272,7 +244,6 @@ const Providers = ({ children }: { children: React.ReactNode }) => {
                   {children}
                   <CommandPalette />
                   <AtmosphereOverlay />
-                  <PassphrasePrompt />
                   <WindowResizeHandles />
                 </div>
                 <AppLockDialog />

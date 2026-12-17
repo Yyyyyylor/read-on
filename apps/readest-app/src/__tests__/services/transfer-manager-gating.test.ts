@@ -4,6 +4,11 @@ import { useTransferStore, TransferItem } from '@/store/transferStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import type { SystemSettings } from '@/types/settings';
 
+import { runFileBookDownload } from '@/services/sync/file/runLibrarySync';
+vi.mock('@/services/sync/file/runLibrarySync', () => ({
+  runFileBookDownload: vi.fn(async () => true),
+}));
+
 vi.mock('@/utils/event', () => ({
   eventDispatcher: {
     dispatch: vi.fn(),
@@ -151,11 +156,11 @@ describe('provider gating of book uploads', () => {
     expect(Object.keys(useTransferStore.getState().transfers)).toHaveLength(0);
   });
 
-  test('queueUpload works when Readest Cloud is the provider', async () => {
+  test('legacy Readest Cloud settings cannot authorize uploads', async () => {
     await initManager();
 
     const id = transferManager.queueUpload(makeBook());
-    expect(id).toBeTruthy();
+    expect(id).toBeNull();
   });
 
   test('queueBatchUploads returns empty when gated', async () => {
@@ -198,9 +203,11 @@ describe('Books sync category gating of book uploads', () => {
   });
 
   test('turning Books sync off policy-cancels pending book uploads', async () => {
+    settingsNotLoaded();
     await initManager();
     useTransferStore.getState().pauseQueue();
     const id = transferManager.queueUpload(makeBook())!;
+    expect(useTransferStore.getState().transfers[id]?.status).toBe('pending');
 
     booksSyncOff();
     await flushAsync();
@@ -210,9 +217,9 @@ describe('Books sync category gating of book uploads', () => {
     expect(transfer?.cancelReason).toBe('policy');
   });
 
-  test('isBookUploadAllowed reflects the Books sync category', () => {
+  test('legacy uploads are blocked regardless of the Books sync category', () => {
     settingsLoaded();
-    expect(transferManager.isBookUploadAllowed()).toBe(true);
+    expect(transferManager.isBookUploadAllowed()).toBe(false);
     booksSyncOff();
     expect(transferManager.isBookUploadAllowed()).toBe(false);
   });
@@ -236,6 +243,7 @@ describe('ABS books never enter the cloud file transfer queue', () => {
   });
 
   test('queueBatchUploads drops ABS books but still queues the rest', async () => {
+    settingsNotLoaded();
     await initManager();
 
     const ids = transferManager.queueBatchUploads([
@@ -263,7 +271,7 @@ describe('settings-loaded barrier', () => {
     expect(useTransferStore.getState().transfers['t1']?.status).toBe('pending');
   });
 
-  test('the deferred upload executes once settings hydrate with readest selected', async () => {
+  test('hydration cancels a deferred upload even with legacy Readest selected', async () => {
     settingsNotLoaded();
     localStorage.setItem(
       'readest_transfer_queue',
@@ -278,7 +286,11 @@ describe('settings-loaded barrier', () => {
     settingsLoaded();
     await flushAsync();
 
-    expect(appService['uploadBook']).toHaveBeenCalledTimes(1);
+    expect(appService['uploadBook']).not.toHaveBeenCalled();
+    expect(useTransferStore.getState().transfers['t1']).toMatchObject({
+      status: 'cancelled',
+      cancelReason: 'policy',
+    });
   });
 
   test('replica transfers are not stalled by the barrier', async () => {
@@ -332,9 +344,11 @@ describe('policy cancellation on restore/reconcile', () => {
   });
 
   test('switching providers after init policy-cancels pending book uploads', async () => {
+    settingsNotLoaded();
     await initManager();
     useTransferStore.getState().pauseQueue();
     const id = transferManager.queueUpload(makeBook())!;
+    expect(useTransferStore.getState().transfers[id]?.status).toBe('pending');
 
     webdavSelected();
     await flushAsync();
@@ -426,9 +440,11 @@ describe('cancelled bucket accounting', () => {
   });
 
   test('user cancelTransfer records cancelReason user', async () => {
+    settingsNotLoaded();
     await initManager();
     useTransferStore.getState().pauseQueue();
     const id = transferManager.queueUpload(makeBook())!;
+    expect(useTransferStore.getState().transfers[id]?.status).toBe('pending');
 
     transferManager.cancelTransfer(id);
 
@@ -457,31 +473,39 @@ describe('cancelled bucket accounting', () => {
 
 describe('quota failure handling', () => {
   test('quota 403 fails immediately with zero retries', async () => {
-    const appService = makeAppService({
-      uploadBook: vi.fn().mockRejectedValue(new Error('Insufficient storage quota')),
-    });
+    webdavSelected();
+    const appService = makeAppService();
+    vi.mocked(runFileBookDownload).mockRejectedValue(new Error('Insufficient storage quota'));
     const book = makeBook();
     await initManager(appService, [book]);
 
-    transferManager.queueUpload(book);
+    transferManager.queueDownload(book);
     await flushAsync();
 
     const transfers = Object.values(useTransferStore.getState().transfers);
     expect(transfers).toHaveLength(1);
     expect(transfers[0]?.status).toBe('failed');
     expect(transfers[0]?.retryCount).toBe(0);
-    expect(appService['uploadBook']).toHaveBeenCalledTimes(1);
+    expect(runFileBookDownload).toHaveBeenCalledTimes(1);
+    expect(appService['uploadBook']).not.toHaveBeenCalled();
   });
 
   test('a batch of quota failures produces one summary toast, not one per book', async () => {
-    const appService = makeAppService({
-      uploadBook: vi.fn().mockRejectedValue(new Error('Insufficient storage quota')),
-    });
+    webdavSelected();
+    const appService = makeAppService();
+    vi.mocked(runFileBookDownload).mockRejectedValue(new Error('Insufficient storage quota'));
     const books = [makeBook(), makeBook({ hash: 'hash2' }), makeBook({ hash: 'hash3' })];
     await initManager(appService, books);
 
-    transferManager.queueBatchUploads(books);
+    for (const book of books) transferManager.queueDownload(book);
+    // Let each queued dynamic import settle before advancing past the 1.5 s toast debounce.
+    for (let i = 0; i < books.length; i++) {
+      await vi.dynamicImportSettled();
+      await flushAsync(110);
+    }
+    await vi.dynamicImportSettled();
     await flushAsync(10000);
+    expect(runFileBookDownload).toHaveBeenCalledTimes(3);
 
     const dispatched = vi.mocked(eventDispatcher.dispatch).mock.calls.filter(
       ([event, payload]) =>
@@ -495,13 +519,13 @@ describe('quota failure handling', () => {
   });
 
   test('non-quota errors keep the existing retry behavior', async () => {
-    const appService = makeAppService({
-      uploadBook: vi.fn().mockRejectedValue(new Error('network boom')),
-    });
+    webdavSelected();
+    const appService = makeAppService();
+    vi.mocked(runFileBookDownload).mockRejectedValue(new Error('network boom'));
     const book = makeBook();
     await initManager(appService, [book]);
 
-    transferManager.queueUpload(book);
+    transferManager.queueDownload(book);
     await flushAsync(60000);
 
     const transfer = Object.values(useTransferStore.getState().transfers)[0];

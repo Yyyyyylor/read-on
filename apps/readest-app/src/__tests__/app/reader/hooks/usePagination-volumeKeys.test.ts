@@ -248,14 +248,15 @@ describe('usePagination volume keys with reader controls (#7246)', () => {
     }
   });
 
-  test('keeps volume keys released while either TTS or toolbars remain active', async () => {
+  test('only toolbars affect interception when stale playback events arrive', async () => {
     const { rerender } = setup();
     h.hoveredBookKey = BOOK_KEY;
     rerender();
     await emitPlayback('playing');
+    expect(useDeviceControlStore.getState().volumeKeysIntercepted).toBe(false);
     h.hoveredBookKey = null;
     rerender();
-    expect(useDeviceControlStore.getState().volumeKeysIntercepted).toBe(false);
+    expect(useDeviceControlStore.getState().volumeKeysIntercepted).toBe(true);
     await emitPlayback('paused');
     expect(useDeviceControlStore.getState().volumeKeysIntercepted).toBe(true);
 
@@ -288,35 +289,15 @@ describe('usePagination volume-key interception with TTS (#4691)', () => {
     expect(useDeviceControlStore.getState().volumeKeysIntercepted).toBe(true);
   });
 
-  test('hands volume keys back to the OS while TTS is playing', async () => {
+  test.each([
+    'playing',
+    'paused',
+    'stopped',
+  ] as const)('legacy %s does not change interception', async (state) => {
     setup();
     vi.mocked(interceptKeys).mockClear();
-
-    await emitPlayback('playing');
-
-    expect(interceptKeys).toHaveBeenCalledWith({ volumeKeys: false });
-    expect(useDeviceControlStore.getState().volumeKeysIntercepted).toBe(false);
-  });
-
-  test('restores interception when TTS is paused', async () => {
-    setup();
-    await emitPlayback('playing');
-    vi.mocked(interceptKeys).mockClear();
-
-    await emitPlayback('paused');
-
-    expect(interceptKeys).toHaveBeenCalledWith({ volumeKeys: true });
-    expect(useDeviceControlStore.getState().volumeKeysIntercepted).toBe(true);
-  });
-
-  test('restores interception when TTS is stopped', async () => {
-    setup();
-    await emitPlayback('playing');
-    vi.mocked(interceptKeys).mockClear();
-
-    await emitPlayback('stopped');
-
-    expect(interceptKeys).toHaveBeenCalledWith({ volumeKeys: true });
+    await emitPlayback(state);
+    expect(interceptKeys).not.toHaveBeenCalled();
     expect(useDeviceControlStore.getState().volumeKeysIntercepted).toBe(true);
   });
 
@@ -359,20 +340,14 @@ describe('usePagination volume-key interception with TTS (#4691)', () => {
     expect(useDeviceControlStore.getState().volumeKeysIntercepted).toBe(true);
   });
 
-  // The native side still forwards volume keys to the web layer while TTS plays
-  // (iOS via a lingering KVO, Android calls onNativeKeyDown unconditionally), so
-  // handlePageFlip must itself refuse to page-flip while TTS is playing — the
-  // key should fall through to controlling the volume instead.
-  test('does not page-flip on volume keys while TTS is playing', async () => {
+  test('continues to page after a stale playing event', async () => {
     const view = makeView();
     setupWithView(view);
     await emitPlayback('playing');
-
     await pressVolumeKey('VolumeUp');
     await pressVolumeKey('VolumeDown');
-
-    expect(view.prev).not.toHaveBeenCalled();
-    expect(view.next).not.toHaveBeenCalled();
+    expect(view.prev).toHaveBeenCalledOnce();
+    expect(view.next).toHaveBeenCalledOnce();
   });
 
   test.each([
@@ -413,8 +388,10 @@ describe('usePagination volume-key interception with TTS (#4691)', () => {
       await emitPlayback('playing');
       await pressVolumeKey('VolumeDown');
       await pressVolumeKey('VolumeUp');
-      expect(next).not.toHaveBeenCalled();
-      expect(prev).not.toHaveBeenCalled();
+      expect(next).toHaveBeenCalledOnce();
+      expect(prev).toHaveBeenCalledOnce();
+      next.mockClear();
+      prev.mockClear();
 
       await emitPlayback('paused');
       await pressVolumeKey('VolumeDown');

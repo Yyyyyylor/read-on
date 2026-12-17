@@ -1,0 +1,17 @@
+{
+  "build": { "beforeBuildCommand": "" },
+  "bundle": { "createUpdaterArtifacts": false },
+  "app": {
+    "security": {
+      "capabilities": [
+        "default",
+        "desktop-capability",
+        {
+          "identifier": "sftp-private-trial",
+          "windows": ["main"],
+          "permissions": ["allow-sftp-trial", "allow-sftp-invalidate-profile"]
+        }
+      ]
+    }
+  }
+}

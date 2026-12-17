@@ -27,8 +27,6 @@ import {
   MdCollectionsBookmark,
   MdEdit,
   MdHistory,
-  MdHeadphones,
-  MdPodcasts,
   MdLibraryBooks,
   MdTaskAlt,
 } from 'react-icons/md';
@@ -41,7 +39,7 @@ import SettingsSwitchRow from '@/components/settings/primitives/SettingsSwitchRo
 import { useTranslation } from '@/hooks/useTranslation';
 import { useSettingsStore } from '@/store/settingsStore';
 import { useLibraryStore } from '@/store/libraryStore';
-import { isAbsBookOrphaned, useABSServerStore } from '@/store/absServerStore';
+import { isAudiobook } from '@/utils/audiobook';
 import { useMedianPageDurationsSecs } from '@/hooks/useMedianPageDurationSecs';
 import { useBookshelfDate } from '@/hooks/useBookshelfDate';
 import { useEnsureSettingsLoaded } from '@/hooks/useEnsureSettingsLoaded';
@@ -81,6 +79,7 @@ import BookshelfItem from './BookshelfItem';
 
 const noop = () => {};
 const noopAsync = async () => false;
+const HIDDEN_BOOKSHELF_IDS = new Set<string>([AUDIOBOOKS_BOOKSHELF_ID, PODCASTS_BOOKSHELF_ID]);
 function BookshelfTab({
   shelf,
   selected,
@@ -110,13 +109,9 @@ function BookshelfTab({
       ? MdHistory
       : shelf.id === DEFAULT_BOOKSHELF_ID
         ? MdLibraryBooks
-        : shelf.id === AUDIOBOOKS_BOOKSHELF_ID
-          ? MdHeadphones
-          : shelf.id === PODCASTS_BOOKSHELF_ID
-            ? MdPodcasts
-            : shelf.id === FINISHED_BOOKSHELF_ID
-              ? MdTaskAlt
-              : MdCollectionsBookmark;
+        : shelf.id === FINISHED_BOOKSHELF_ID
+          ? MdTaskAlt
+          : MdCollectionsBookmark;
   useEffect(() => {
     if (editing) {
       inputRef.current?.focus();
@@ -265,12 +260,16 @@ export function BookshelvesEditor({
   );
   const uiLanguage = localStorage.getItem('i18nextLng') || '';
   const library = useLibraryStore((s) => s.library);
-  const servers = useABSServerStore((s) => s.servers);
   const [base] = useState(() => readBookshelves(settings));
   const [draft, setDraft] = useState(base);
+  const visibleDraft = useMemo(
+    () => draft.filter((shelf) => !HIDDEN_BOOKSHELF_IDS.has(shelf.id)),
+    [draft],
+  );
   const [selectedId, setSelectedId] = useState(() => {
+    const visibleBase = base.filter((shelf) => !HIDDEN_BOOKSHELF_IDS.has(shelf.id));
     const lastTab = localStorage.getItem('lastBookshelfTab');
-    return base.find((shelf) => shelf.id === lastTab)?.id ?? base[0]!.id;
+    return visibleBase.find((shelf) => shelf.id === lastTab)?.id ?? visibleBase[0]!.id;
   });
   useEffect(() => {
     localStorage.setItem('lastBookshelfTab', selectedId);
@@ -287,12 +286,12 @@ export function BookshelvesEditor({
     if (!editBookshelfId) return;
     // The draft, not the saved shelves: a shelf deleted in this open editor is
     // still saved until its removal lands, and selecting it would crash.
-    setSelectedId((id) => draft.find((shelf) => shelf.id === editBookshelfId)?.id ?? id);
+    setSelectedId((id) => visibleDraft.find((shelf) => shelf.id === editBookshelfId)?.id ?? id);
     clearWidgetRequestParams(router, searchParams);
-  }, [draft, editBookshelfId, widgetRequestNonce]);
+  }, [visibleDraft, editBookshelfId, widgetRequestNonce]);
   const tabsRef = useRef<HTMLDivElement>(null);
   const statusRef = useRef<HTMLDivElement>(null);
-  const tabLabels = draft.map((s) => s.name || _(bookshelfName(s))).join('\0');
+  const tabLabels = visibleDraft.map((s) => s.name || _(bookshelfName(s))).join('\0');
   useLayoutEffect(() => {
     const tabs = tabsRef.current;
     const status = statusRef.current;
@@ -384,10 +383,7 @@ export function BookshelvesEditor({
   const selectedGroupBy = resolveBookshelfGroupBy(selected, globalGroupBy);
   const useGlobalSort = selected.useGlobalSort !== false;
   const selectedSort = resolveBookshelfSort(selected, globalSort);
-  const books = useMemo(
-    () => library.filter((b) => !b.deletedAt && !isAbsBookOrphaned(b)),
-    [library, servers, settings],
-  );
+  const books = useMemo(() => library.filter((b) => !b.deletedAt && !isAudiobook(b)), [library]);
   const fields = useMemo(() => discoverBookshelfFields(books), [books]);
   const previewDefinitions = useMemo(
     () =>
@@ -439,7 +435,7 @@ export function BookshelvesEditor({
   );
   const results = draft.map((s) => ({ shelf: s, result: bookshelfSchema.safeParse(s) }));
   const invalid = results.find((s) => !s.result.success);
-  const enabledCount = draft.filter((s) => s.enabled).length;
+  const enabledCount = visibleDraft.filter((s) => s.enabled).length;
   const priorityShelf = draft.find(
     (s) => s.id === FINISHED_BOOKSHELF_ID && s.enabled && s.exclusive,
   );
@@ -454,9 +450,12 @@ export function BookshelvesEditor({
     setDraft((shelves) => shelves.map((s) => (s.id === selectedId ? { ...s, ...patch } : s)));
   };
   const sort = (patch: Partial<BookshelfSort>) => update({ sort: { ...selected.sort, ...patch } });
-  const move = (id: string, target: number) => {
+  const move = (id: string, targetVisibleIndex: number) => {
+    if (targetVisibleIndex < 0 || targetVisibleIndex >= visibleDraft.length) return;
+    const targetId = visibleDraft[targetVisibleIndex]!.id;
     const index = draft.findIndex((s) => s.id === id);
-    if (index < 0 || target < 0 || target >= draft.length) return;
+    const target = draft.findIndex((s) => s.id === targetId);
+    if (index < 0 || target < 0 || index === target) return;
     const next = arrayMove(draft, index, target);
     setDraft(next);
     setDebounced(next);
@@ -568,7 +567,7 @@ export function BookshelvesEditor({
               over
                 ? _('{{name}}: position {{position}}.', {
                     name: tabName(active.id),
-                    position: draft.findIndex((s) => s.id === over.id) + 1,
+                    position: visibleDraft.findIndex((s) => s.id === over.id) + 1,
                   })
                 : undefined,
             onDragEnd: ({ active }) => _('Dropped {{name}}.', { name: tabName(active.id) }),
@@ -584,12 +583,12 @@ export function BookshelvesEditor({
           if (over && active.id !== over.id)
             move(
               String(active.id),
-              draft.findIndex((s) => s.id === over.id),
+              visibleDraft.findIndex((s) => s.id === over.id),
             );
         }}
       >
-        <SortableContext items={draft.map((s) => s.id)} strategy={rectSortingStrategy}>
-          {draft.map((s, index) => (
+        <SortableContext items={visibleDraft.map((s) => s.id)} strategy={rectSortingStrategy}>
+          {visibleDraft.map((s, index) => (
             <BookshelfTab
               key={s.id}
               shelf={s}
@@ -975,7 +974,12 @@ export function BookshelvesEditor({
                         name: s.name,
                         enabled:
                           defaults.enabled ||
-                          !shelves.some((other) => other.id !== s.id && other.enabled),
+                          !shelves.some(
+                            (other) =>
+                              !HIDDEN_BOOKSHELF_IDS.has(other.id) &&
+                              other.id !== s.id &&
+                              other.enabled,
+                          ),
                       };
                     }),
                   );

@@ -249,12 +249,19 @@ export abstract class BaseAppService implements AppService {
     return prefix ? `${prefix}/${path}` : path;
   }
 
-  async readDirectory(path: string, base: BaseDir, extensions?: string[]): Promise<FileItem[]> {
-    return await this.fs.readDir(path, base, extensions);
+  async readDirectory(
+    path: string,
+    base: BaseDir,
+    extensions?: string[],
+    strict?: boolean,
+  ): Promise<FileItem[]> {
+    return strict
+      ? this.fs.readDir(path, base, extensions, true)
+      : this.fs.readDir(path, base, extensions);
   }
 
-  async exists(path: string, base: BaseDir): Promise<boolean> {
-    return await this.fs.exists(path, base);
+  async exists(path: string, base: BaseDir, strict = false): Promise<boolean> {
+    return strict ? this.fs.exists(path, base, true) : this.fs.exists(path, base);
   }
 
   async isDirectory(path: string, base: BaseDir): Promise<boolean> {
@@ -426,45 +433,7 @@ export abstract class BaseAppService implements AppService {
   }
 
   async deleteBook(book: Book, deleteAction: DeleteAction): Promise<void> {
-    const loadTTSCleanup = async () => {
-      const [downloads, cache, sessions] = await Promise.all([
-        import('@/services/tts/ttsDownloadManager'),
-        import('@/services/tts/providers/bookCacheStore'),
-        import('@/services/tts/TTSSessionManager'),
-      ]);
-      return {
-        downloadManager: downloads.ttsDownloadManager,
-        clearDownloads: cache.clearBookTTSDownloads,
-        sessionManager: sessions.ttsSessionManager,
-      };
-    };
-    let ttsCleanup: Awaited<ReturnType<typeof loadTTSCleanup>> | undefined;
-
-    // Purge recursively removes the cache directory, so its open TTS database
-    // must be quiesced before the filesystem delete. Other local actions keep
-    // failure semantics unchanged and clean up only after their delete lands.
-    if (deleteAction === 'purge') {
-      ttsCleanup = await loadTTSCleanup();
-      await ttsCleanup.downloadManager.removeBook(book.hash);
-      await ttsCleanup.sessionManager.stopBook(book.hash, 'deleted');
-    }
     await CloudSvc.deleteBook(this.fs, book, deleteAction);
-    if (deleteAction === 'cloud') return;
-    ttsCleanup ??= await loadTTSCleanup();
-
-    // Keep cleanup at the shared local-deletion boundary so library actions,
-    // sync-driven removal, and account purge all follow the same contract.
-    // The book deletion has already succeeded; cache housekeeping is
-    // best-effort and must not turn that success into a failed delete.
-    if (deleteAction !== 'purge') {
-      await ttsCleanup.downloadManager.removeBook(book.hash);
-      await ttsCleanup.sessionManager.stopBook(book.hash, 'deleted');
-    }
-    try {
-      await ttsCleanup.clearDownloads(this, book.hash);
-    } catch (err) {
-      console.warn('Failed to clear downloaded TTS audio for deleted book', err);
-    }
     // Only purge drops the X-Ray: it costs tokens to make again, so the other
     // deletes keep it, as they keep the book's progress and notes.
     if (deleteAction === 'purge') {

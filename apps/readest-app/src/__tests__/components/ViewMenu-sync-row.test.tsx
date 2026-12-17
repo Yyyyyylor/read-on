@@ -132,27 +132,22 @@ describe('ViewMenu sync row (issue #5910)', () => {
     expect(screen.getByText('Synced via {{provider}}')).toBeTruthy();
   });
 
-  it('syncs every selected provider on tap, not just Readest Cloud', () => {
+  it('dispatches only file sync for WebDAV on tap', () => {
     render(<ViewMenu bookKey='book-1' />);
 
     fireEvent.click(screen.getByText('Synced 2 minutes ago'));
 
     const events = mockDispatch.mock.calls.map((call) => call[0]);
-    expect(events).toContain('sync-book-progress');
-    expect(events).toContain('push-file-sync');
-    expect(events).toContain('pull-file-sync');
-    expect(events).toContain('flush-kosync');
-    // BookOrbit's Auto Sync (#6029) can be off, and then nothing is ever
-    // pending for the flush above to send — so the row asks for a real push,
-    // addressed to BookOrbit so KOReader Sync keeps its flush-only behaviour.
-    expect(mockDispatch).toHaveBeenCalledWith('push-kosync', {
-      bookKey: 'book-1',
-      provider: 'bookorbit',
-    });
+    expect(events).not.toContain('sync-book-progress');
+    expect(events).not.toContain('flush-kosync');
+    expect(events).not.toContain('push-kosync');
+    for (const event of ['push-file-sync', 'pull-file-sync']) {
+      expect(mockDispatch).toHaveBeenCalledWith(event, { bookKey: 'book-1' });
+    }
     expect(mockNavigateToLogin).not.toHaveBeenCalled();
   });
 
-  it('still routes to login when Readest Cloud is the only provider', () => {
+  it('ignores a stale sign-in request from a legacy status snapshot', () => {
     mockSyncStatus = {
       providers: [
         { kind: 'readest', name: 'Readest Cloud', lastSyncedAt: 0, syncing: false, failed: false },
@@ -167,14 +162,14 @@ describe('ViewMenu sync row (issue #5910)', () => {
     render(<ViewMenu bookKey='book-1' />);
     fireEvent.click(screen.getByText('Sign in to Sync'));
 
-    expect(mockNavigateToLogin).toHaveBeenCalled();
-    expect(mockDispatch.mock.calls.map((call) => call[0])).not.toContain('push-file-sync');
+    expect(mockNavigateToLogin).not.toHaveBeenCalled();
+    expect(mockDispatch.mock.calls.map((call) => call[0])).not.toContain('sync-book-progress');
     // A lone Readest Cloud provider is not worth naming — the row means what it
     // always meant.
     expect(screen.queryByText('Synced via {{provider}}')).toBeNull();
   });
 
-  it('pushes to Hardcover on tap only when it is on the row', () => {
+  it('cannot trigger Hardcover even when legacy status reports it', () => {
     render(<ViewMenu bookKey='book-1' />);
     fireEvent.click(screen.getByText('Synced 2 minutes ago'));
 
@@ -194,14 +189,9 @@ describe('ViewMenu sync row (issue #5910)', () => {
     render(<ViewMenu bookKey='book-1' />);
     fireEvent.click(screen.getByText('Synced 2 minutes ago'));
 
-    expect(mockDispatch).toHaveBeenCalledWith('hardcover-push-progress', {
-      bookKey: 'book-1',
-      silent: true,
-    });
-    expect(mockDispatch).toHaveBeenCalledWith('hardcover-push-notes', {
-      bookKey: 'book-1',
-      silent: true,
-    });
+    const staleEvents = mockDispatch.mock.calls.map((call) => call[0]);
+    expect(staleEvents).not.toContain('hardcover-push-progress');
+    expect(staleEvents).not.toContain('hardcover-push-notes');
   });
 
   it('names a count when several providers are selected', () => {

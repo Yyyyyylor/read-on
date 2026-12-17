@@ -13,7 +13,6 @@ import { useEnv } from '@/context/EnvContext';
 import { useThemeStore } from '@/store/themeStore';
 import { useAutoFocus } from '@/hooks/useAutoFocus';
 import { useSettingsStore } from '@/store/settingsStore';
-import { isAbsBookOrphaned, useABSServerStore } from '@/store/absServerStore';
 import { useLibraryStore } from '@/store/libraryStore';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useMedianPageDurationsSecs } from '@/hooks/useMedianPageDurationSecs';
@@ -30,7 +29,6 @@ import {
   getCommonGroupName,
   findSelectedManualGroup,
   resolveCurrentShelfBooks,
-  selectAbsOfflineBooks,
   selectDownloadableBooks,
   withReadingStatus,
 } from '../utils/libraryUtils';
@@ -65,7 +63,12 @@ import {
 } from '@/services/bookshelves/ordering';
 import { presentBookshelf } from '@/services/bookshelves/presentation';
 import type { BookshelfDefinition } from '@/types/bookshelf';
-import { resolveBookshelfLayout, viewModeLayout } from '@/services/bookshelves/definitions';
+import {
+  AUDIOBOOKS_BOOKSHELF_ID,
+  PODCASTS_BOOKSHELF_ID,
+  resolveBookshelfLayout,
+  viewModeLayout,
+} from '@/services/bookshelves/definitions';
 import BookshelfStream, { type ShelfSection } from './BookshelfStream';
 import { eventDispatcher } from '@/utils/event';
 import { getLocalBookFilename } from '@/utils/book';
@@ -74,7 +77,7 @@ import { makeSafeFilename } from '@/utils/misc';
 import { md5Fingerprint } from '@/utils/md5';
 import { isTauriAppPlatform } from '@/services/environment';
 import { isLocalSendEnabled } from '@/services/localsend/devicePrefs';
-import { splitLibraryOpenIds } from '@/utils/audiobook';
+import { isAudiobook } from '@/utils/audiobook';
 
 import { useSpatialNavigation } from '../hooks/useSpatialNavigation';
 import DeleteConfirmAlert from '@/components/DeleteConfirmAlert';
@@ -84,9 +87,7 @@ import BookshelfItem from './BookshelfItem';
 import { BookshelfDragDrop, BookshelfDragItem, type BookshelfDrop } from './BookshelfDragDrop';
 import { useBookshelfSelectionBox } from '../hooks/useBookshelfSelectionBox';
 import SelectModeActions from './SelectModeActions';
-import ShareBookDialog from './ShareBookDialog';
 import { createCollectionPack, READEST_PACK_MIME } from '@/services/pack/packService';
-import { useAuth } from '@/context/AuthContext';
 import GroupingModal from './GroupingModal';
 import TaggingModal from './TaggingModal';
 import SetStatusAlert from './SetStatusAlert';
@@ -163,7 +164,10 @@ const Bookshelf: React.FC<BookshelfProps> = ({
   // (which own every audiobook and podcast).
   const unscopedGroup = !!groupId && !shelfId;
   const storedDefinitions = useMemo(
-    () => readBookshelves(settings),
+    () =>
+      readBookshelves(settings).filter(
+        (s) => s.id !== AUDIOBOOKS_BOOKSHELF_ID && s.id !== PODCASTS_BOOKSHELF_ID,
+      ),
     [
       settings.bookshelves,
       settings.libraryViewMode,
@@ -296,20 +300,9 @@ const Bookshelf: React.FC<BookshelfProps> = ({
     [router, searchParams],
   );
 
-  // ABS books whose server row hasn't reached this device (or was removed)
-  // can't stream, have no cover source, and can't be opened — hide them from
-  // every shelf derivation (grid, groups, recent shelf, search). They stay in
-  // the store and keep syncing; they reappear the moment the server row
-  // lands. `absServers` and `settings.absServers` are deps because the orphan
-  // check reads the server store with a settings fallback, both of which
-  // hydrate asynchronously after the cached library first renders. Keying on
-  // the one settings field it reads keeps unrelated settings writes from
-  // re-filtering and re-sorting every shelf.
-  const absServers = useABSServerStore((state) => state.servers);
   const visibleBooks = useMemo(
-    () => libraryBooks.filter((book) => !book.deletedAt && !isAbsBookOrphaned(book)),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [libraryBooks, absServers, settings.absServers],
+    () => libraryBooks.filter((book) => !book.deletedAt && !isAudiobook(book)),
+    [libraryBooks],
   );
 
   const filteredBooks = useMemo(() => {
@@ -538,20 +531,7 @@ const Bookshelf: React.FC<BookshelfProps> = ({
 
   const openSelectedBooks = () => {
     handleSetSelectMode(false);
-    const { audiobookHash, readerIds, droppedAudiobooks } = splitLibraryOpenIds(
-      getSelectedBooks(),
-      (hash) => libraryBooks.find((book) => book.hash === hash),
-    );
-    if (audiobookHash) {
-      router.push(`/player?id=${audiobookHash}`);
-      return;
-    }
-    if (droppedAudiobooks) {
-      eventDispatcher.dispatch('toast', {
-        message: _('Audiobooks open in the player'),
-        type: 'info',
-      });
-    }
+    const readerIds = getSelectedBooks();
     if (readerIds.length === 0) return;
     if (appService?.hasWindow && settings.openBookInNewWindow) {
       showReaderWindow(appService, readerIds);
@@ -890,31 +870,6 @@ const Bookshelf: React.FC<BookshelfProps> = ({
     };
   }, []);
 
-  const { user } = useAuth();
-  const [shareDialogBook, setShareDialogBook] = useState<Book | null>(null);
-
-  useEffect(() => {
-    const handleShareIntent = (event: CustomEvent) => {
-      const book = (event.detail as { book?: Book } | undefined)?.book;
-      if (!book) return;
-      if (!user) {
-        // Logged-out users can't share their own files; route through the
-        // login flow instead. The /auth route preserves a return path.
-        eventDispatcher.dispatch('toast', {
-          type: 'info',
-          message: _('Sign in to share books'),
-          timeout: 2500,
-        });
-        return;
-      }
-      setShareDialogBook(book);
-    };
-    eventDispatcher.on('show-share-dialog', handleShareIntent);
-    return () => {
-      eventDispatcher.off('show-share-dialog', handleShareIntent);
-    };
-  }, [user, _]);
-
   // OverlayScrollbars + Virtuoso integration: Virtuoso manages its own
   // scroller; OverlayScrollbars wraps it for overlay scrollbar rendering.
   const [scroller, setScroller] = useState<HTMLElement | null>(null);
@@ -981,25 +936,13 @@ const Bookshelf: React.FC<BookshelfProps> = ({
   const downloadableBooks = isSelectMode
     ? selectDownloadableBooks(selectedBooks, sortedBookshelfItems, filteredBooks)
     : [];
-  // Audiobookshelf audiobooks have no cloud copy; Download keeps them on the
-  // device instead (#6256), which needs a native filesystem.
-  const absOfflineBooks =
-    isSelectMode && isTauriAppPlatform()
-      ? selectAbsOfflineBooks(selectedBooks, sortedBookshelfItems, filteredBooks)
-      : [];
 
   const downloadSelectedBooks = async () => {
     const books = downloadableBooks;
-    if (books.length === 0 && absOfflineBooks.length === 0) return;
-    handleSetSelectMode(false);
-    // The library page owns the premium gate (useAbsOfflineDownload).
-    if (absOfflineBooks.length > 0) {
-      eventDispatcher.dispatch('abs-offline-download', { books: absOfflineBooks });
-    }
     if (books.length === 0) return;
-    // One summary up front rather than a toast per book: the Readest Cloud
-    // path returns as soon as each book is queued, but a file backend
-    // actually fetches them, and either way the user needs immediate feedback
+    handleSetSelectMode(false);
+    // One summary up front rather than a toast per book: a file backend
+    // fetches them in batches, and the user needs immediate feedback
     // that the batch started.
     eventDispatcher.dispatch('toast', {
       type: 'info',
@@ -1399,7 +1342,7 @@ const Bookshelf: React.FC<BookshelfProps> = ({
           }
           sendNearbyEnabled={isTauriAppPlatform() && isLocalSendEnabled()}
           onSendNearby={sendSelectedNearby}
-          canDownload={downloadableBooks.length + absOfflineBooks.length > 0}
+          canDownload={downloadableBooks.length > 0}
           onOpen={openSelectedBooks}
           onGroup={groupSelectedBooks}
           onTag={tagSelectedBooks}
@@ -1481,11 +1424,6 @@ const Bookshelf: React.FC<BookshelfProps> = ({
           onUpdateStatus={updateBooksStatus}
         />
       )}
-      <ShareBookDialog
-        isOpen={!!shareDialogBook}
-        book={shareDialogBook}
-        onClose={() => setShareDialogBook(null)}
-      />
     </div>
   );
 };

@@ -1,7 +1,5 @@
 // @vitest-environment happy-dom
-// Signing in claims the gift cards bought for this email, so a new account
-// gets its gifted year without waiting for the cron sweep.
-import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, renderHook } from '@testing-library/react';
 import type { User } from '@supabase/supabase-js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -28,9 +26,6 @@ const user = { id: 'user-1', email: 'sam@example.test', user_metadata: {} } as u
 
 const signIn = async () => {
   const { result } = renderHook(() => useAuth(), { wrapper: AuthProvider });
-  // The provider refreshes once on mount; count only what login does.
-  await waitFor(() => expect(h.refreshSession).toHaveBeenCalled());
-  h.refreshSession.mockClear();
   act(() => result.current.login('token-1', user));
 };
 
@@ -44,30 +39,23 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-it('claims gift cards on login and refreshes the session when one was claimed', async () => {
-  h.claimGiftCards.mockResolvedValue(1);
+it.each([
+  1, 0,
+])('does not contact the gift service for a cached login (available gifts %i)', async (count) => {
+  h.claimGiftCards.mockResolvedValue(count);
   await signIn();
-
-  await waitFor(() => expect(h.claimGiftCards).toHaveBeenCalledTimes(1));
-  await waitFor(() => expect(h.refreshSession).toHaveBeenCalledTimes(1));
-});
-
-it('does not refresh when nothing was claimed', async () => {
-  h.claimGiftCards.mockResolvedValue(0);
-  await signIn();
-
-  await waitFor(() => expect(h.claimGiftCards).toHaveBeenCalledTimes(1));
+  expect(h.claimGiftCards).not.toHaveBeenCalled();
   expect(h.refreshSession).not.toHaveBeenCalled();
 });
-
-it('logs and swallows a failed claim', async () => {
-  const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
-  h.claimGiftCards.mockRejectedValue(new Error('gift_request_failed'));
-  await signIn();
-
-  await waitFor(() =>
-    expect(consoleError).toHaveBeenCalledWith('Failed to claim gift cards:', expect.any(Error)),
-  );
-  expect(h.refreshSession).not.toHaveBeenCalled();
-  consoleError.mockRestore();
+it('never attempts a claim or logs account errors while offline', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    h.claimGiftCards.mockRejectedValue(new Error('offline'));
+    await signIn();
+    expect(h.claimGiftCards).not.toHaveBeenCalled();
+    expect(h.refreshSession).not.toHaveBeenCalled();
+    expect(log).not.toHaveBeenCalled();
+  } finally {
+    log.mockRestore();
+  }
 });

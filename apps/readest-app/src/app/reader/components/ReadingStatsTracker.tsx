@@ -14,8 +14,6 @@ import {
   isReadingPace,
   ReadingSpeedTracker,
 } from '@/services/statistics/readingSpeed';
-import { pageFromFraction } from '@/services/statistics/ttsStatsRecorder';
-import { getBookHashFromKey, ttsSessionManager } from '@/services/tts/TTSSessionManager';
 import { DEFAULT_STATS_TRACKING_CONFIG, type ReadingSpeedSample } from '@/types/statistics';
 import { SyncClient } from '@/libs/sync';
 import { BookOrbitClient } from '@/services/bookorbit/BookOrbitClient';
@@ -32,8 +30,13 @@ import { getBookLangCode } from '@/utils/book';
 
 const nowSec = () => Math.floor(Date.now() / 1000);
 
+const pageFromFraction = (fraction: number, totalPages: number): number => {
+  if (!Number.isFinite(fraction) || totalPages <= 0) return 1;
+  return Math.min(Math.max(Math.floor(fraction * totalPages) + 1, 1), totalPages);
+};
+
 // Reopen an RSVP page event this old, so the words still coming in on one page
-// never reach TrackerCore's maxEventSeconds cap (as TtsStatsRecorder does).
+// never reach TrackerCore's maxEventSeconds cap.
 const RSVP_RENEW_AFTER_SEC = 60;
 
 /** Where RSVP is in the book: the word shown, or no fraction once RSVP closes. */
@@ -68,15 +71,6 @@ export default function ReadingStatsTracker({ bookKey }: { bookKey: string }) {
   const dbOpenRef = useRef<Promise<StatisticsDb | null>>(Promise.resolve(null));
   const idleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // While this book is being read aloud, TtsStatsRecorder owns the clock and
-  // this tracker stands down — otherwise TTS auto-follow's relocations would
-  // bill the same wall-clock a second time. Seeded from the manager rather than
-  // the event bus alone, so opening the reader from the mini player mid-session
-  // doesn't miss the transition that already happened.
-  const ttsPlayingRef = useRef(
-    ttsSessionManager.getPlaybackState() === 'playing' &&
-      ttsSessionManager.getActiveSession()?.bookHash === getBookHashFromKey(bookKey),
-  );
   // RSVP speed reading shows the book a word at a time over a page that doesn't
   // turn, so while it is open the page read is the shown word's: RSVPControl
   // reports each one and the view's page changes are ignored.
@@ -222,7 +216,7 @@ export default function ReadingStatsTracker({ bookKey }: { bookKey: string }) {
   // Page changes drive the tracker. Speed first: a page turn ends the sample
   // and saves the page, which carries it.
   useEffect(() => {
-    if (ttsPlayingRef.current || rsvpOpenRef.current) return;
+    if (rsvpOpenRef.current) return;
     trackSpeed(progress);
     openPageAt(progress?.pageinfo);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -257,7 +251,6 @@ export default function ReadingStatsTracker({ bookKey }: { bookKey: string }) {
         if (!open) {
           // Closed: back to the page on screen.
           finishRsvpPage(true);
-          if (ttsPlayingRef.current) return;
           const position = getBookProgress(bookKey);
           openPageAt(position?.pageinfo);
           trackSpeed(position);
@@ -265,7 +258,7 @@ export default function ReadingStatsTracker({ bookKey }: { bookKey: string }) {
         }
       }
       const total = getBookProgress(bookKey)?.pageinfo?.total;
-      if (!open || !total || ttsPlayingRef.current || document.visibilityState === 'hidden') {
+      if (!open || !total || document.visibilityState === 'hidden') {
         return;
       }
       const page = pageFromFraction(fraction, total);
@@ -305,34 +298,6 @@ export default function ReadingStatsTracker({ bookKey }: { bookKey: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bookKey, bookMd5]);
 
-  // Hand the clock to TtsStatsRecorder while this book is read aloud, and take
-  // it back afterwards. TTS turns pages to follow the narration, so without
-  // this the same minutes would be recorded by both.
-  useEffect(() => {
-    const bookHash = getBookHashFromKey(bookKey);
-    const onPlaybackState = (event: Event) => {
-      const detail = (event as CustomEvent).detail as { bookKey?: string; state?: string };
-      // Another book can be playing while this one is read manually.
-      if (!detail?.bookKey || getBookHashFromKey(detail.bookKey) !== bookHash) return;
-      const playing = detail.state === 'playing';
-      if (playing === ttsPlayingRef.current) return;
-      ttsPlayingRef.current = playing;
-      if (playing) {
-        if (idleRef.current) clearTimeout(idleRef.current);
-        speedTracker.reset();
-        rsvpPageRef.current = null;
-        void persist(coreRef.current.onIdle(nowSec()));
-      } else {
-        const position = getBookProgress(bookKey);
-        openPageAt(position?.pageinfo);
-        trackSpeed(position);
-      }
-    };
-    eventDispatcher.on('tts-playback-state', onPlaybackState);
-    return () => eventDispatcher.off('tts-playback-state', onPlaybackState);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bookKey]);
-
   // Tab/window visibility.
   useEffect(() => {
     const onVis = () => {
@@ -341,7 +306,7 @@ export default function ReadingStatsTracker({ bookKey }: { bookKey: string }) {
         speedTracker.reset();
         rsvpPageRef.current = null;
         void persist(coreRef.current.onHide(nowSec()));
-      } else if (!ttsPlayingRef.current && !rsvpOpenRef.current) {
+      } else if (!rsvpOpenRef.current) {
         trackSpeed(getBookProgress(bookKey));
       }
     };

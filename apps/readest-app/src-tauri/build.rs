@@ -33,6 +33,10 @@ fn main() {
     // Keep this list in sync with the generate_handler! list in lib.rs.
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
+            #[cfg(feature = "sftp-trial")]
+            "sftp_trial",
+            #[cfg(feature = "sftp-trial")]
+            "sftp_invalidate_profile",
             "start_server",
             "download_file",
             "upload_file",
@@ -48,7 +52,6 @@ fn main() {
             "set_explorer_thumbnails_enabled",
             "read_dir",
             "write_backup_zip",
-            "tts_write_pack",
             "extract_backup_zip",
             "parse_epub_metadata",
             "extract_epub_cover_full",
@@ -73,8 +76,6 @@ fn main() {
             "set_web_browser_status",
             "extract_web_browser_archive",
             "spawn_fresh_browser",
-            "verify_update_signature",
-            "install_nightly_update",
             "localsend_start",
             "localsend_stop",
             "localsend_get_status",

@@ -233,6 +233,9 @@ export const useFileSync = (bookKey: string) => {
         // branch's settings slice type intact; `next[key] = { ...slice, ts }`
         // does not typecheck when `key` is a union of literal keys.
         switch (kind) {
+          case 'sftp':
+            if (next.sftp) next = { ...next, sftp: { ...next.sftp, lastSyncedAt: ts } };
+            break;
           case 'webdav':
             next = { ...next, webdav: { ...next.webdav, lastSyncedAt: ts } };
             break;
@@ -534,7 +537,12 @@ export const useFileSync = (bookKey: string) => {
       const before = working;
       try {
         if (remote) {
-          if (kind === 'webdav' && wantNotes && appService && remote.booknotes?.length) {
+          if (
+            (kind === 'webdav' || kind === 'sftp') &&
+            wantNotes &&
+            appService &&
+            remote.booknotes?.length
+          ) {
             const revision = dirtyVersionRef.current;
             await preserveNoteRevisions(
               appService,

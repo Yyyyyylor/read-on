@@ -68,7 +68,7 @@ export interface SyncFailureEntry {
   title: string;
   reason: string;
   /** Which phase of the per-book pipeline failed; helps users self-triage. */
-  phase: 'download' | 'upload-config' | 'upload-file' | 'upload-cover' | 'delete';
+  phase: 'download' | 'upload-config' | 'upload-file' | 'upload-cover';
 }
 
 /**
@@ -331,13 +331,11 @@ export class FileSyncEngine {
   async pullBookConfig(book: Book, localConfig: BookConfig): Promise<PullResult> {
     const remote = await this.readBookConfig(book);
     if (!remote) return { applied: false };
-    if (this.provider.readVersionedText) {
-      await this.store.preserveNoteRevisions?.(
-        book.hash,
-        localConfig.booknotes ?? [],
-        remote.booknotes,
-      );
-    }
+    await this.store.preserveNoteRevisions?.(
+      book.hash,
+      localConfig.booknotes ?? [],
+      remote.booknotes,
+    );
     const { config, notes } = mergeBookConfig(localConfig, remote);
     return {
       applied: true,
@@ -362,12 +360,12 @@ export class FileSyncEngine {
     local: BookConfig,
     deviceId: string,
     mode: 'reader' | 'send' | 'silent',
-  ): Promise<void> {
+  ): Promise<BookConfig> {
     const dirPath = buildBookDirPath(this.provider.rootPath, book.hash);
     const path = buildBookConfigPath(this.provider.rootPath, book.hash);
     const snapshot = await this.readSnapshot(path);
     const remote = parseRemotePayload(snapshot.text, book.hash);
-    if (remote && this.provider.readVersionedText) {
+    if (remote) {
       await this.store.preserveNoteRevisions?.(book.hash, local.booknotes ?? [], remote.booknotes);
     }
     // Never import remote edits locally in send-only mode. For WebDAV still
@@ -387,10 +385,11 @@ export class FileSyncEngine {
         for (const dir of dirs) this.ensuredDirs.delete(dir);
         await this.ensureDirs(dirs);
         await this.writeSnapshot(path, body, snapshot.etag);
-        return;
+        return config;
       }
       throw e;
     }
+    return config;
   }
 
   /**
@@ -567,14 +566,10 @@ export class FileSyncEngine {
     } catch (e) {
       console.warn('file sync: cover download failed', book.hash, e);
     }
-    try {
-      const localConfig = (await this.store.loadConfig(book)) ?? { updatedAt: 0, booknotes: [] };
-      const pull = await this.pullBookConfig(book, localConfig);
-      if (pull.applied && pull.mergedConfig) {
-        await this.store.saveBookConfig(book, pull.mergedConfig);
-      }
-    } catch (e) {
-      console.warn('file sync: config download failed', book.hash, e);
+    const localConfig = (await this.store.loadConfig(book)) ?? { updatedAt: 0, booknotes: [] };
+    const pull = await this.pullBookConfig(book, localConfig);
+    if (pull.applied && pull.mergedConfig) {
+      await this.store.saveBookConfig(book, pull.mergedConfig);
     }
     return true;
   }
@@ -881,8 +876,16 @@ export class FileSyncEngine {
                 // A newer shelf row does not mean the peer has our offline
                 // notes. Publish the union before advancing our local cursor.
                 if (canPush && this.provider.readVersionedText && pull.needsPush) {
-                  await this.pushBookConfig(merged, pull.mergedConfig, options.deviceId);
+                  pull.mergedConfig = await this.syncBookConfig(
+                    merged,
+                    pull.mergedConfig,
+                    options.deviceId,
+                    'reader',
+                  );
                   result.configsUploaded += 1;
+                }
+                if (pull.needsPush && (!canPush || this.provider.readVersionedText)) {
+                  merged.updatedAt = Math.max(Date.now(), merged.updatedAt + 1);
                 }
                 await this.store.saveBookConfig(merged, pull.mergedConfig);
                 if (pull.changed) result.configsDownloaded += 1;
@@ -1035,7 +1038,7 @@ export class FileSyncEngine {
     }
 
     // Hash directories that still exist on the remote. Populated by the discovery
-    // scan below and reused by the deleted-book GC before the index re-push.
+    // scan below. Tombstones never trigger remote directory removal.
     const remoteHashDirs = new Set<string>();
     // Dirs discovery already inspected and found file-less (see wire.ts).
     // Carried forward through the index so no client re-lists them every run.
@@ -1053,7 +1056,13 @@ export class FileSyncEngine {
     // become visible without library.json changing... except a no-index
     // legacy upload, which is still picked up on the first run of a session
     // (cold cache) and on Full Sync.
-    if (canPull && (!remoteIndexUnchanged || fullSync)) {
+    const revivals = new Set(
+      books
+        .filter((b) => b.deletedAt && (remoteByHash.get(b.hash)?.updatedAt ?? 0) > b.deletedAt)
+        .map((b) => b.hash),
+    );
+    const configOnly = new Set<string>();
+    if (canPull && (!remoteIndexUnchanged || fullSync || revivals.size > 0)) {
       const candidateHashes = new Set<string>();
 
       // 1) Seed with hashes from the remote index (when the file exists).
@@ -1105,7 +1114,8 @@ export class FileSyncEngine {
         // Already inspected and file-less: don't re-list it — unless the
         // index says the file has since arrived (uploadedHashes), or a Full
         // Sync re-verifies everything.
-        if (!fullSync && emptyDirs.has(hash) && !uploadedHashes.has(hash)) continue;
+        if (!fullSync && emptyDirs.has(hash) && !uploadedHashes.has(hash) && !revivals.has(hash))
+          continue;
         try {
           const hashDirPath = `${buildBasePath(this.provider.rootPath)}/${SYNC_BOOKS_DIR}/${hash}`;
           const hashDirEntries = await this.provider.list(hashDirPath);
@@ -1115,6 +1125,15 @@ export class FileSyncEngine {
           );
           if (!fileEntry) {
             emptyDirs.add(hash);
+            // An indexed restoration may have only config.json. Reconcile
+            // retained notes without claiming a binary exists on either end.
+            if (
+              revivals.has(hash) &&
+              hashDirEntries.some((e) => !e.isDirectory && e.name === SYNC_BOOK_CONFIG_FILE)
+            ) {
+              configOnly.add(hash);
+              remoteBooksToAdd.push(allBooksMap.get(hash)!);
+            }
             continue;
           }
           emptyDirs.delete(hash);
@@ -1191,25 +1210,40 @@ export class FileSyncEngine {
 
             // A missing config is normal. A failed read must leave the row
             // undiscovered locally so discovery can retry on the next run.
-            const emptyLocal: BookConfig = { updatedAt: 0, booknotes: [] };
-            const pullResult = await this.pullBookConfig(rb, emptyLocal).catch((error) => {
-              if (this.provider.readVersionedText) throw error;
-              console.warn('file sync: config download failed', rb.hash, error);
-              return null;
-            });
-            if (pullResult?.applied && pullResult.mergedConfig) {
-              await this.store.saveBookConfig(rb, pullResult.mergedConfig);
-              if (pullResult.changed) result.configsDownloaded += 1;
+            const retained = await this.store.loadConfig(rb);
+            const local = retained ?? { updatedAt: 0, booknotes: [] };
+            const pullResult = await this.pullBookConfig(rb, local);
+            // Do not commit the restored row until its pending edits are safe.
+            // A failed conditional write leaves the old local cursor retryable.
+            // A peer can write again between discovery and the conditional
+            // upload. Commit the final union, not the first snapshot.
+            let restored = pullResult?.mergedConfig;
+            if (retained && (pullResult?.needsPush || !pullResult?.applied)) {
+              if (canPush) {
+                restored = await this.syncBookConfig(
+                  rb,
+                  restored ?? retained,
+                  options.deviceId,
+                  'reader',
+                );
+                result.configsUploaded += 1;
+              }
+              // Advertise a successful union to peers, or keep it dirty
+              // for this device's next two-way run after a receive-only pull.
+              rb.updatedAt = Math.max(Date.now(), rb.updatedAt + 1);
+            }
+            if (restored) {
+              await this.store.saveBookConfig(rb, restored);
+              if (pullResult?.changed) result.configsDownloaded += 1;
             }
 
-            rb.uploadedAt = rb.uploadedAt ?? Date.now();
+            rb.uploadedAt = configOnly.has(rb.hash) ? null : (rb.uploadedAt ?? Date.now());
             rb.downloadedAt = null;
             await this.store.addBookToLibrary(rb);
             result.booksAdded += 1;
             syncedHashes.add(rb.hash);
-            // Discovery confirmed the immutable file exists remotely. Record
-            // it so future incremental passes do not HEAD-probe or re-discover it.
-            uploadedHashes.add(rb.hash);
+            if (configOnly.has(rb.hash)) uploadedHashes.delete(rb.hash);
+            else uploadedHashes.add(rb.hash);
           } catch (e) {
             noteAbort(e);
             result.failures += 1;
@@ -1219,6 +1253,7 @@ export class FileSyncEngine {
               phase: 'download',
               reason: formatFailureReason(e),
             });
+            failedConfigHashes.add(rb.hash);
             console.warn('file sync: cloud-shelf add failed', rb.hash, e);
           }
         },
@@ -1238,8 +1273,7 @@ export class FileSyncEngine {
     const configChanged = (b: Book): boolean => fullSync || isLocalNewer(b);
     // Consult the merged state, not the caller's raw book: a book a peer just
     // tombstoned in this same run is now deletedAt in allBooksMap even though
-    // the caller's array copy isn't — pushing it would re-upload a book we are
-    // about to GC (#4860).
+    // the caller's array copy isn't — pushing it would re-upload a deleted book.
     const isEffectivelyDeleted = (b: Book): boolean => !!(allBooksMap.get(b.hash) ?? b).deletedAt;
     const booksToPush = books.filter(
       (b) =>
@@ -1356,24 +1390,8 @@ export class FileSyncEngine {
         }
       }
 
-      // GC only when the current tombstone carries a matching, explicit
-      // provider-file deletion authorization (#5695). `deletedAt` by itself is
-      // library membership state and can come from older clients or indirect
-      // cleanup paths; treating it as permission to destroy the only remaining
-      // copy is what made "Remove from Device Only" destructive. Equality binds
-      // the authorization to this deletion and rejects a stale marker left by a
-      // prior delete/re-import cycle. Discovery scoping still avoids repeated
-      // DELETEs, and send mode (which never lists) remains a safe no-op.
-      //
-      // A run that skipped discovery has no listing, so it leaves the folder
-      // alone. A successful index push drops the cached index below, so the
-      // next two-way run lists again and cleans up. Deleting straight away
-      // would act on an index read at the start of this run, from a path that
-      // never looked at the server's folders.
-      const dirsToGc = Array.from(remoteHashDirs).filter((hash) => {
-        const book = indexByHash.get(hash);
-        return !!book?.deletedAt && book.fileSyncDeletionRequestedAt === book.deletedAt;
-      });
+      // A conditional index PUT cannot protect a subsequent directory DELETE.
+      // Publish tombstones only. A concurrent restore must keep its files.
       // Prune the empty-dir record to dirs that still exist — but only against
       // a listing that actually ran, so a discovery-skipped run can't wipe it.
       if (booksDirListed) {
@@ -1385,9 +1403,7 @@ export class FileSyncEngine {
       // A library row is also the config-upload cursor. Publishing the local
       // timestamp after a failed config PUT/MKCOL would suppress every later
       // incremental retry (#6184). Keep the last confirmed row, or omit a new
-      // book until its config has actually reached the server. Compute GC candidates
-      // first so restoring an old tombstone cannot authorize deletion of a book
-      // whose newer local row kept it alive during reconciliation.
+      // book until its config has actually reached the server.
       for (const hash of failedConfigHashes) {
         const remote = remoteAllByHash.get(hash);
         if (remote) indexByHash.set(hash, remote);
@@ -1412,9 +1428,6 @@ export class FileSyncEngine {
       // check is deliberately conservative — any per-book activity, failure,
       // record change, or local row the remote lacks (or trails) pushes.
       const indexDirty =
-        // Even a previously published deletion must still be current when
-        // this device is about to remove bytes from the shared library.
-        (!!this.provider.readVersionedText && dirsToGc.length > 0) ||
         remoteIndex === null ||
         syncedHashes.size > 0 ||
         result.failures > 0 ||
@@ -1424,11 +1437,7 @@ export class FileSyncEngine {
           const r = remoteAllByHash.get(b.hash);
           if (!r) return true;
           if (!!r.deletedAt !== !!b.deletedAt) return true;
-          // Compare what would be published: an older local tombstone yields to
-          // the remote one, and that alone is not a change worth pushing.
-          const published = resolvePublishedBook(b, r);
-          if ((r.fileSyncDeletionRequestedAt ?? 0) !== (published.fileSyncDeletionRequestedAt ?? 0))
-            return true;
+          if (r.fileSyncDeletionRequestedAt != null) return true;
           // Local row newer on any clock — a group-only edit leaves updatedAt
           // alone (#6414) but still has to reach library.json.
           return isRemoteBookRowNewer(r, b);
@@ -1469,28 +1478,6 @@ export class FileSyncEngine {
           result.indexPushFailed = true;
           console.warn('file sync: failed to push index', e);
         }
-      }
-      // Never delete a peer's files after losing the index write race.
-      if (!result.indexPushFailed) {
-        await runPool(dirsToGc, concurrency, async (hash) => {
-          try {
-            const deletion = await deleteRemoteBookDir(this.provider, hash);
-            if (!deletion.ok && this.provider.readVersionedText) {
-              throw new FileSyncError('Remote book removal failed');
-            }
-          } catch (e) {
-            if (this.provider.readVersionedText) {
-              result.failures += 1;
-              result.failedBooks.push({
-                hash,
-                title: indexByHash.get(hash)?.title || hash,
-                phase: 'delete',
-                reason: formatFailureReason(e),
-              });
-            }
-            console.warn('file sync: failed to GC deleted book dir', hash, e);
-          }
-        });
       }
     }
 

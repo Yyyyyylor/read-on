@@ -59,6 +59,7 @@ export interface BackupOptions {
  * the current device's value for every path here — see issue #4098.
  */
 export const BACKUP_SETTINGS_BLACKLIST = [
+  'sftp',
   // Device filesystem paths — invalid on another device / OS.
   'localBooksDir',
   'customRootDir',
@@ -318,6 +319,7 @@ export function mergeRestoredSettings(
 ): SystemSettings {
   const base = structuredClone(current) as unknown as Record<string, unknown>;
   const source = structuredClone(backup) as unknown as Record<string, unknown>;
+  delete source['sftp'];
   for (const { connection, credentials } of BACKUP_SETTINGS_SERVER_CREDENTIALS) {
     // Blank ones belong to an account the backup was made without.
     const restored = credentials.some((path) => getPath(source, path));

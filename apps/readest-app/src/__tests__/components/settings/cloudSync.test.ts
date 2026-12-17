@@ -61,24 +61,28 @@ describe('withCloudProviderEnabled', () => {
     onedrive: { enabled: false },
   } as unknown as SystemSettings;
 
-  test('enabling one provider leaves the others alone', () => {
+  test('an imported Drive toggle cannot activate or disturb WebDAV', () => {
     const next = withCloudProviderEnabled(both, 'gdrive', true);
-    expect(next.googleDrive.enabled).toBe(true);
+    expect(next.googleDrive.enabled).toBe(false);
     expect(next.webdav.enabled).toBe(true);
   });
 
   test('activation stamps syncBooks and providerSelectedAt on the off-to-on edge only', () => {
-    const next = withCloudProviderEnabled(both, 'gdrive', true);
-    expect(next.googleDrive.syncBooks).toBe(true);
-    expect(next.googleDrive.providerSelectedAt).toBeTruthy();
+    const next = withCloudProviderEnabled(
+      { ...both, webdav: { ...both.webdav, enabled: false } },
+      'webdav',
+      true,
+    );
+    expect(next.webdav.syncBooks).toBe(true);
+    expect(next.webdav.providerSelectedAt).toBeTruthy();
 
     // An explicit opt-out survives a redundant re-activation.
     const optedOut = {
       ...next,
-      googleDrive: { ...next.googleDrive, syncBooks: false },
+      webdav: { ...next.webdav, syncBooks: false },
     } as SystemSettings;
-    const again = withCloudProviderEnabled(optedOut, 'gdrive', true);
-    expect(again.googleDrive.syncBooks).toBe(false);
+    const again = withCloudProviderEnabled(optedOut, 'webdav', true);
+    expect(again.webdav.syncBooks).toBe(false);
   });
 
   test('reconnecting a provider selected here before keeps its syncBooks opt-out', () => {
@@ -89,20 +93,20 @@ describe('withCloudProviderEnabled', () => {
     // reconnect is not a reset.
     const reconnecting = {
       ...both,
-      googleDrive: {
+      webdav: {
         enabled: false,
-        accountLabel: 'a@b.com',
+        serverUrl: 'https://dav',
         syncBooks: false,
         providerSelectedAt: 1_700_000_000_000,
       },
     } as unknown as SystemSettings;
 
-    const next = withCloudProviderEnabled(reconnecting, 'gdrive', true);
+    const next = withCloudProviderEnabled(reconnecting, 'webdav', true);
 
-    expect(next.googleDrive.enabled).toBe(true);
-    expect(next.googleDrive.syncBooks).toBe(false);
+    expect(next.webdav.enabled).toBe(true);
+    expect(next.webdav.syncBooks).toBe(false);
     // The stamp still tracks the most recent selection on this device.
-    expect(next.googleDrive.providerSelectedAt).toBeGreaterThan(1_700_000_000_000);
+    expect(next.webdav.providerSelectedAt).toBeGreaterThan(1_700_000_000_000);
   });
 
   test('disabling a provider keeps its config so reconnecting is one click', () => {
@@ -119,11 +123,11 @@ describe('withCloudProviderEnabled', () => {
     expect(next.webdav.enabled).toBe(true);
   });
 
-  test('turning Readest Cloud on writes an explicit true and clears disabledAt', () => {
+  test('turning Readest Cloud on stays disabled and retains the cutoff', () => {
     const off = withCloudProviderEnabled(both, 'readest', false);
     const on = withCloudProviderEnabled(off, 'readest', true);
-    expect(on.readestCloud?.enabled).toBe(true);
-    expect(on.readestCloud?.disabledAt).toBeUndefined();
+    expect(on.readestCloud?.enabled).toBe(false);
+    expect(on.readestCloud?.disabledAt).toBe(off.readestCloud?.disabledAt);
   });
 
   test('every provider can be off at once', () => {
@@ -157,9 +161,9 @@ describe('persistCloudProviderEnabled', () => {
       settings: { version: 1, webdav: { enabled: false } } as unknown as SystemSettings,
     });
 
-    const next = await persistCloudProviderEnabled(envConfig, 'gdrive', true);
+    const next = await persistCloudProviderEnabled(envConfig, 'webdav', true);
 
-    expect(useSettingsStore.getState().settings.googleDrive.enabled).toBe(true);
+    expect(useSettingsStore.getState().settings.webdav.enabled).toBe(true);
     expect(saveSettings).toHaveBeenCalledWith(next);
     expect(mockBroadcastGlobalSettings).toHaveBeenCalledWith(next, {
       includeCloudSyncProviders: true,
@@ -258,31 +262,31 @@ describe('persistReadestCloudChoice', () => {
     });
   });
 
-  test('undefined clears the flag so the derived fallback applies again', async () => {
+  test('clearing a legacy choice cannot re-enable the fallback', async () => {
     const saveSettings = vi.fn().mockResolvedValue(undefined);
     const envConfig = makeEnvConfig(saveSettings);
     useSettingsStore.setState({ settings: { version: 1 } as unknown as SystemSettings });
 
-    await persistReadestCloudChoice(envConfig, false);
+    const off = await persistReadestCloudChoice(envConfig, false);
     const restored = await persistReadestCloudChoice(envConfig, undefined);
 
-    expect(restored.readestCloud?.enabled).toBeUndefined();
+    expect(restored.readestCloud?.enabled).toBe(false);
     // disabledAt anchors the mixed-fleet probe for a device that stopped
     // writing native rows; a device back on the derived default never did.
-    expect(restored.readestCloud?.disabledAt).toBeUndefined();
-    expect(useSettingsStore.getState().settings.readestCloud?.enabled).toBeUndefined();
+    expect(restored.readestCloud?.disabledAt).toBe(off.readestCloud?.disabledAt);
+    expect(useSettingsStore.getState().settings.readestCloud?.enabled).toBe(false);
   });
 
-  test('true writes an explicit opt-in and clears disabledAt', async () => {
+  test('a legacy explicit opt-in also persists as disabled', async () => {
     const saveSettings = vi.fn().mockResolvedValue(undefined);
     const envConfig = makeEnvConfig(saveSettings);
     useSettingsStore.setState({ settings: { version: 1 } as unknown as SystemSettings });
 
-    await persistReadestCloudChoice(envConfig, false);
+    const off = await persistReadestCloudChoice(envConfig, false);
     const next = await persistReadestCloudChoice(envConfig, true);
 
-    expect(next.readestCloud?.enabled).toBe(true);
-    expect(next.readestCloud?.disabledAt).toBeUndefined();
+    expect(next.readestCloud?.enabled).toBe(false);
+    expect(next.readestCloud?.disabledAt).toBe(off.readestCloud?.disabledAt);
   });
 });
 

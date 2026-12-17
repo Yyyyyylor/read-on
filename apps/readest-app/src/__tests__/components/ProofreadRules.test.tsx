@@ -1183,19 +1183,14 @@ describe('ProofreadRulesManager', () => {
       expect(button.disabled).toBe(false);
     });
 
-    it('creates a TTS-only rule without rebuilding the viewer', async () => {
+    it('only offers a visible correction and rebuilds the viewer', async () => {
       const { addRuleSpy, recreateSpy } = await openManagerForAdd();
 
       fireEvent.change(screen.getByPlaceholderText('Find...'), { target: { value: 'Dr.' } });
       fireEvent.change(screen.getByPlaceholderText('Replace with...'), {
         target: { value: 'Doctor' },
       });
-      const ttsCheckbox = screen
-        .getByText('Only for TTS')
-        .closest('label')!
-        .querySelector('input[type="checkbox"]') as HTMLInputElement;
-      fireEvent.click(ttsCheckbox);
-
+      expect(screen.queryByText('Only for TTS')).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'Add Rule' }));
 
       await new Promise((r) => setTimeout(r, 0));
@@ -1203,11 +1198,9 @@ describe('ProofreadRulesManager', () => {
       expect(addRuleSpy).toHaveBeenCalledWith(
         expect.anything(),
         'book1',
-        expect.objectContaining({ pattern: 'Dr.', replacement: 'Doctor', onlyForTTS: true }),
+        expect.objectContaining({ pattern: 'Dr.', replacement: 'Doctor', scope: 'book' }),
       );
-      // A TTS-only rule leaves the rendered text alone, so the expensive
-      // viewer rebuild must be skipped.
-      expect(recreateSpy).not.toHaveBeenCalled();
+      expect(recreateSpy).toHaveBeenCalled();
     });
 
     it('warns and does not add when the regex is invalid', async () => {

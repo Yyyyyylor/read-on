@@ -262,3 +262,23 @@ describe('saveSettings', () => {
     expect(loaded.replicaDeviceId).toBe(saving ? 'saved after the read' : 'before');
   });
 });
+
+it('never persists imported SFTP state to settings or its .bak', async () => {
+  const { fs, files } = makeFs();
+  const fixture = {
+    ...settingsWith('local'),
+    sftp: { enabled: true, privateKey: 'synthetic-marker' },
+  };
+  await saveSettings(fs, fixture);
+  for (const name of [SETTINGS_FILENAME, SETTINGS_FILENAME + '.bak']) {
+    expect(JSON.parse(files.get(name)!)).not.toHaveProperty('sftp');
+  }
+  files.set(SETTINGS_FILENAME, JSON.stringify(fixture));
+  const loaded = await loadSettings({
+    fs,
+    isMobile: false,
+    isEink: false,
+    isAppDataSandbox: false,
+  });
+  expect(loaded.sftp).toBeUndefined();
+});

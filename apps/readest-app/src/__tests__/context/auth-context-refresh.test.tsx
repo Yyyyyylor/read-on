@@ -19,7 +19,7 @@ it.each([
   {
     name: 'success',
     response: { data: { session: { access_token: 'test-token' } }, error: null },
-    expected: true,
+    expected: false,
   },
   {
     name: 'API error',
@@ -27,14 +27,18 @@ it.each([
     expected: false,
   },
   { name: 'missing session', response: { data: { session: null }, error: null }, expected: false },
-])('reports refresh $name to its caller', async ({ response, expected }) => {
+])('refuses refresh before SDK access ($name)', async ({ response, expected }) => {
   refreshSession.mockResolvedValue(response);
   const { result } = renderHook(useAuth, { wrapper: AuthProvider });
+  expect(refreshSession).not.toHaveBeenCalled();
   expect(await result.current.refresh()).toBe(expected);
+  expect(refreshSession).not.toHaveBeenCalled();
 });
 
 it('reports a rejected refresh to its caller', async () => {
   refreshSession.mockRejectedValue(new Error('offline'));
   const { result } = renderHook(useAuth, { wrapper: AuthProvider });
+  expect(refreshSession).not.toHaveBeenCalled();
   expect(await result.current.refresh()).toBe(false);
+  expect(refreshSession).not.toHaveBeenCalled();
 });

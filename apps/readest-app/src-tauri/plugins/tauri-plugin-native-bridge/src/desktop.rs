@@ -675,7 +675,7 @@ impl<R: Runtime> NativeBridge<R> {
     }
 }
 
-const KEYRING_SERVICE: &str = "Readest Safe Storage";
+const KEYRING_SERVICE: &str = "Read On Safe Storage";
 const KEYRING_USER: &str = "default";
 
 fn keyring_entry() -> std::result::Result<keyring_core::Entry, keyring_core::Error> {

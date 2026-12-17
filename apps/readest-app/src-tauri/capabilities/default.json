@@ -31,7 +31,7 @@
       "identifier": "fs:scope-appdata-recursive",
       "allow": [
         {
-          "path": "$APPDATA/Readest/**/*"
+          "path": "$APPDATA/ReadOn/**/*"
         }
       ],
       "deny": []
@@ -56,10 +56,10 @@
       "identifier": "fs:scope",
       "allow": [
         {
-          "path": "**/Readest"
+          "path": "**/ReadOn"
         },
         {
-          "path": "**/Readest/**/*"
+          "path": "**/ReadOn/**/*"
         },
         {
           "path": "**/com.github.johnfactotum.Foliate/**/*"
@@ -166,18 +166,6 @@
       "identifier": "shell:allow-spawn",
       "allow": [
         {
-          "name": "start-readest",
-          "cmd": "cmd",
-          "args": [
-            "/C",
-            "start",
-            "",
-            {
-              "validator": "^.*Readest(.*)\\.exe$"
-            }
-          ]
-        },
-        {
           "name": "chmod-appimage",
           "cmd": "chmod",
           "args": [
@@ -209,7 +197,6 @@
     "clipboard-manager:allow-read-text",
     "device-info:default",
     "turso:default",
-    "native-tts:default",
     "native-bridge:default",
     "sentry:default",
     "allow-start-server",
@@ -227,7 +214,6 @@
     "allow-set-explorer-thumbnails-enabled",
     "allow-read-dir",
     "allow-write-backup-zip",
-    "allow-tts-write-pack",
     "allow-extract-backup-zip",
     "allow-parse-epub-metadata",
     "allow-extract-epub-cover-full",
@@ -252,8 +238,6 @@
     "allow-set-web-browser-status",
     "allow-extract-web-browser-archive",
     "allow-spawn-fresh-browser",
-    "allow-verify-update-signature",
-    "allow-install-nightly-update",
     "allow-localsend-start",
     "allow-localsend-stop",
     "allow-localsend-get-status",

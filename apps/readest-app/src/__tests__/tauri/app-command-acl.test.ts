@@ -3,6 +3,13 @@ import { readFileSync } from 'fs';
 import { resolve } from 'path';
 import { describe, expect, it } from 'vitest';
 
+const trialCommands = ['sftp_trial', 'sftp_invalidate_profile'];
+const security = (file: string) =>
+  JSON.parse(readFileSync(resolve(process.cwd(), 'src-tauri', file), 'utf-8')).app.security;
+const trialCapabilities = security('private-trial.json').capabilities;
+const trial = trialCapabilities.find(
+  (item: { identifier?: string }) => item.identifier === 'sftp-private-trial',
+);
 const COMMAND = 'optimize_cover_thumbnails';
 const PERMISSION = 'allow-optimize-cover-thumbnails';
 
@@ -54,7 +61,10 @@ describe('every registered app command is declared and granted', () => {
   it('grants each command to local app windows', () => {
     const granted = readCapabilityPermissions('default.json');
     const missing = registeredCommands.filter(
-      (command) => !granted.includes(`allow-${command.replaceAll('_', '-')}`),
+      (command) =>
+        !(trialCommands.includes(command) ? trial.permissions : granted).includes(
+          `allow-${command.replaceAll('_', '-')}`,
+        ),
     );
     expect(missing).toEqual([]);
   });
@@ -86,4 +96,28 @@ it('allows browser-session requests only in local app windows', () => {
   ) as { windows: string[] };
   expect(capability.windows).not.toContain('browser-*');
   expect(capability.windows).not.toContain('*');
+});
+
+it('restricts private SFTP commands to the trial main window and build feature', () => {
+  const ordinary = security('tauri.conf.json').capabilities;
+  expect(ordinary).toEqual(['default', 'desktop-capability']);
+  expect(trialCapabilities).toEqual([
+    ...ordinary,
+    {
+      identifier: 'sftp-private-trial',
+      windows: ['main'],
+      permissions: ['allow-sftp-trial', 'allow-sftp-invalidate-profile'],
+    },
+  ]);
+  for (const command of trialCommands) {
+    expect(registeredCommands).toContain(command);
+    expect(manifestCommandBlock).toContain(
+      `#[cfg(feature = "sftp-trial")]\n            "${command}"`,
+    );
+    for (const file of ['default.json', 'desktop.json', 'webdriver-remote.json']) {
+      expect(readCapabilityPermissions(file)).not.toContain(
+        `allow-${command.replaceAll('_', '-')}`,
+      );
+    }
+  }
 });

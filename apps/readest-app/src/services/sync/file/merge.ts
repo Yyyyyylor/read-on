@@ -312,6 +312,10 @@ export const isRemoteBookMissingLocally = (local: Book, remote: Book): boolean =
  * publishing must never DELETE what the remote already had.
  */
 export const resolvePublishedBook = (local: Book, remote: Book | undefined): Book => {
+  // Send-only runs skip discovery. An old deletion cannot replace a
+  // peer's later restoration merely because it is still deleted here.
+  if (local.deletedAt && remote && !remote.deletedAt && remote.updatedAt > local.deletedAt)
+    return remote;
   // Two tombstones: publish the newer deletion, with its own file-delete intent.
   // Otherwise two devices that deleted at different times keep overwriting each
   // other's published row on every sync.

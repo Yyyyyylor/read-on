@@ -336,14 +336,25 @@ const splitPath = (fp: string) => {
   return { segments, name: segments.pop() };
 };
 
-const getOpfsEntry = async (fp: string) => {
-  const root = await getBooksOpfsRoot(fp);
+const getOpfsEntry = async (fp: string, strict = false) => {
+  // Re-probe storage for config reads. The opportunistic OPFS cache can
+  // contain null after a transient denial even for an existing library.
+  const root =
+    strict &&
+    isBooksPath(fp) &&
+    typeof FileSystemFileHandle !== 'undefined' &&
+    'createWritable' in FileSystemFileHandle.prototype &&
+    navigator.storage?.getDirectory
+      ? await navigator.storage.getDirectory()
+      : await getBooksOpfsRoot(fp);
   const { segments, name } = splitPath(fp);
   if (!root || !name) return null;
   try {
     const dir = await getOpfsDir(root, segments);
+    if (strict) return await dir.getFileHandle(name);
     return await dir.getFileHandle(name).catch(() => dir.getDirectoryHandle(name));
-  } catch {
+  } catch (error) {
+    if (strict && (error as DOMException).name !== 'NotFoundError') throw error;
     return null;
   }
 };
@@ -433,7 +444,10 @@ const webFileSystem: FileSystem = {
     await this.writeFile(dstPath, dstBase, await this.openFile(srcPath, srcBase));
   },
   async readFile(path: string, base: BaseDir, mode: 'text' | 'binary') {
-    const entry = await getOpfsEntry(this.resolvePath(path, base).fp);
+    const entry = await getOpfsEntry(
+      this.resolvePath(path, base).fp,
+      base === 'Books' && path.endsWith('/config.json'),
+    );
     if (entry?.kind === 'file') {
       const file = await entry.getFile();
       return mode === 'text' ? file.text() : file.arrayBuffer();
@@ -473,9 +487,9 @@ const webFileSystem: FileSystem = {
     const paths = new Set(files.map((file) => file.path));
     return files.concat(saved.filter((file) => !paths.has(file.path)));
   },
-  async exists(path: string, base: BaseDir) {
+  async exists(path: string, base: BaseDir, strict = false) {
     return (
-      !!(await getOpfsEntry(this.resolvePath(path, base).fp)) ||
+      !!(await getOpfsEntry(this.resolvePath(path, base).fp, strict)) ||
       indexedDBFileSystem.exists(path, base)
     );
   },

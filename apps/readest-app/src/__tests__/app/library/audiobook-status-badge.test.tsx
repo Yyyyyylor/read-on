@@ -46,26 +46,26 @@ describe('audiobook status on library cards', () => {
         render(<BookItem {...props} book={{ ...book, format }} mode={mode} />);
         expect(screen.getByRole('status').textContent).toBe('Finished');
         expect(screen.queryByText('-0s')).toBeNull();
-        expect(screen.getByLabelText('Audiobook')).toBeTruthy();
+        expect(screen.queryByLabelText('Audiobook')).toBeNull();
       });
     }
   }
   it('updates the badge when status changes, even before playback reaches the end', () => {
     const playing: Book = { ...book, progress: [1800, 3600], readingStatus: 'reading' };
     const { rerender } = render(<BookItem {...props} book={playing} mode='grid' />);
-    expect(screen.getByRole('status').textContent).toBe('-30m');
+    expect(screen.getByRole('status').textContent).toBe('50% · 30m left');
     rerender(<BookItem {...props} book={{ ...playing, readingStatus: 'finished' }} mode='grid' />);
     expect(screen.getByRole('status').textContent).toBe('Finished');
-    expect(screen.queryByText('-30m')).toBeNull();
+    expect(screen.queryByText('50% · 30m left')).toBeNull();
     rerender(<BookItem {...props} book={{ ...playing, readingStatus: undefined }} mode='grid' />);
-    expect(screen.getByRole('status').textContent).toBe('-30m');
+    expect(screen.getByRole('status').textContent).toBe('50% · 30m left');
   });
   it('shows the Finished badge without any playback progress', () => {
     render(<BookItem {...props} book={{ ...book, progress: undefined }} mode='grid' />);
     expect(screen.getByRole('status').textContent).toBe('Finished');
     expect(screen.queryByText('1h 0m')).toBeNull();
   });
-  it('keeps episode counts on unfinished podcasts', () => {
+  it('uses regular progress without a podcast episode badge', () => {
     render(
       <BookItem
         {...props}
@@ -73,6 +73,6 @@ describe('audiobook status on library cards', () => {
         mode='grid'
       />,
     );
-    expect(screen.getByRole('status').textContent).toBe('12 episodes');
+    expect(screen.getByRole('status').textContent).toBe('100%');
   });
 });

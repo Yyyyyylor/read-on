@@ -35,7 +35,6 @@ vi.mock('@/services/environment', async (importOriginal) => ({
 vi.mock('@/app/opds/components/CatalogManager', () => ({ CatalogManager: () => null }));
 
 import '@/styles/globals.css';
-import UserInfo from '@/app/user/components/UserInfo';
 import Quota from '@/components/Quota';
 import IntegrationsPanel from '@/components/settings/IntegrationsPanel';
 import NumberInput from '@/components/settings/NumberInput';
@@ -103,18 +102,5 @@ describe.each([
     const track = document.querySelector('.bg-base-300')!.getBoundingClientRect();
     expect(bar.width).toBeCloseTo(track.width / 4, 0);
     expect(bar[start]).toBeCloseTo(track[start], 0);
-  });
-
-  it('puts the account name next to the avatar', async () => {
-    await renderIn(
-      dir,
-      <UserInfo
-        avatarUrl={undefined}
-        userFullName='Reader'
-        userEmail='reader@example.com'
-        planDetails={{ name: 'Free Plan', color: '' } as never}
-      />,
-    );
-    expect(offset('Reader')).toBeLessThan(1);
   });
 });

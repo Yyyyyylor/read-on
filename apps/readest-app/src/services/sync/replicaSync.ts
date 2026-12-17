@@ -4,7 +4,14 @@ import { LocalStorageHlcStore, type HlcSnapshotStore } from '@/libs/hlcStore';
 import { ReplicaSyncClient } from '@/libs/replicaSyncClient';
 import { eventDispatcher, markSettled, onSettled } from '@/utils/event';
 import i18n from '@/i18n/i18n';
+import { isReadestCloudEnabled } from './cloudSyncProvider';
 import { ReplicaSyncManager, type CursorStore } from './replicaSyncManager';
+
+const NOOP_REPLICA_CLIENT: Pick<ReplicaSyncClient, 'push' | 'pull' | 'pullBatch'> = {
+  push: async () => [],
+  pull: async () => [],
+  pullBatch: async () => [],
+};
 
 const REPLICA_SYNC_READY_EVENT = 'replica-sync-ready';
 
@@ -69,13 +76,15 @@ export const initReplicaSync = (opts: ReplicaSyncInitOpts): ReplicaSyncContext =
     : new HlcGenerator(opts.deviceId);
   const hlc = wrapHlcWithPersistence(baseHlc, hlcStore);
 
-  const client = opts.client ?? new ReplicaSyncClient();
+  const client =
+    opts.client ?? (isReadestCloudEnabled() ? new ReplicaSyncClient() : NOOP_REPLICA_CLIENT);
 
   const manager = new ReplicaSyncManager({
     hlc,
     client,
     cursorStore: opts.cursorStore,
     prepareRow: async (row) => {
+      if (!opts.client && !isReadestCloudEnabled()) return null;
       if (row.kind !== 'bookshelf') return row;
       const { getUserID } = await import('@/utils/access');
       const { isSyncCategoryEnabled } = await import('./syncCategories');

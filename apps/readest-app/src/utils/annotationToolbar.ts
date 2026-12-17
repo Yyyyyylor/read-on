@@ -23,7 +23,7 @@ export const ALL_ANNOTATION_TOOL_TYPES: AnnotationToolType[] = [
   'systemdictionary',
   'vocabulary',
   'translate',
-  'tts',
+  'selectionAI',
   'proofread',
   'share',
   'shareqr',
@@ -45,7 +45,7 @@ export const DEFAULT_ANNOTATION_TOOLBAR_ITEMS: AnnotationToolType[] = [
   'search',
   'dictionary',
   'translate',
-  'tts',
+  'selectionAI',
   'proofread',
 ];
 
@@ -59,6 +59,13 @@ const sanitize = (items: AnnotationToolbarItem[] | undefined): AnnotationToolbar
   const seen = new Set<AnnotationToolType>();
   const out: AnnotationToolbarItem[] = [];
   for (const item of source) {
+    if (item === 'tts') {
+      if (!seen.has('selectionAI')) {
+        seen.add('selectionAI');
+        out.push('selectionAI');
+      }
+      continue;
+    }
     if (!isTool(item)) {
       out.push(item);
     } else if (ALL_ANNOTATION_TOOL_TYPES.includes(item) && !seen.has(item)) {

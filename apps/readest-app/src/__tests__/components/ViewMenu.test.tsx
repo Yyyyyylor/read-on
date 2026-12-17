@@ -364,7 +364,8 @@ describe('ViewMenu layout', () => {
       'Speed Reading Mode',
       'hr',
     ]);
-    expect(seq[autoScroll + 6]).toBe('Sign in to Sync');
+    expect(seq[autoScroll + 6]).toBe('Never synced');
+    expect(seq).not.toContain('Sign in to Sync');
   });
 });
 

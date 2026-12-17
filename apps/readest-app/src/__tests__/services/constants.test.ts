@@ -109,8 +109,9 @@ describe('services/constants', () => {
       expect(LOCAL_BOOKS_SUBDIR).toContain(DATA_SUBDIR);
     });
 
-    it('CLOUD_BOOKS_SUBDIR contains DATA_SUBDIR', () => {
-      expect(CLOUD_BOOKS_SUBDIR).toContain(DATA_SUBDIR);
+    it('WebDAV layout stays compatible while local storage is isolated', () => {
+      expect(CLOUD_BOOKS_SUBDIR).toBe('Readest/Books');
+      expect(DATA_SUBDIR).toBe('ReadOn');
     });
 
     it('LOCAL_FONTS_SUBDIR contains DATA_SUBDIR', () => {

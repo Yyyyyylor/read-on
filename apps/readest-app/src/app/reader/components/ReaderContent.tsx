@@ -20,8 +20,6 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { UnlistenFn } from '@tauri-apps/api/event';
 import { tauriHandleClose, tauriHandleOnCloseWindow } from '@/utils/window';
 import { isTauriAppPlatform } from '@/services/environment';
-import { ttsSessionManager } from '@/services/tts/TTSSessionManager';
-import { splitLibraryOpenIds } from '@/utils/audiobook';
 import { uniqueId } from '@/utils/misc';
 import { eventDispatcher } from '@/utils/event';
 import { transitionAway } from '@/utils/viewTransition';
@@ -53,19 +51,8 @@ import Notebook from './notebook/Notebook';
 import LocalSendManager from '@/components/localsend/LocalSendManager';
 import BooksGrid from './BooksGrid';
 import SettingsDialog from '@/components/settings/SettingsDialog';
-import AudiobookPairingDialog from './audiobook/AudiobookPairingDialog';
-import HardcoverLinkDialog from './hardcover/HardcoverLinkDialog';
-import PageboundLinkDialog from './pagebound/PageboundLinkDialog';
-import NeoDBLinkDialog from './neodb/NeoDBLinkDialog';
 import ModalPortal from '@/components/ModalPortal';
 import NotebookTransitionAlert from './notebook/NotebookTransitionAlert';
-
-/**
- * How long the close path waits for the Notion flush before giving up on it.
- * `tauriHandleOnCloseWindow` preventDefaults the close and awaits our callback,
- * so an unbounded flush would leave the window unclosable on a dead network.
- */
-const NOTION_FLUSH_TIMEOUT_MS = 3000;
 
 // The library has mounted. Its shelf rows can't be awaited: the virtual list
 // measures before placing rows, and nothing is measured while the transition
@@ -88,15 +75,10 @@ const ReaderContent: React.FC<{ ids?: string; settings: SystemSettings }> = ({ i
   const { initViewState, getViewState, clearViewState } = useReaderStore();
   const { isSettingsDialogOpen, settingsDialogBookKey } = useSettingsStore();
   const [showDetailsBook, setShowDetailsBook] = useState<Book | null>(null);
-  const [audiobookBookKey, setAudiobookBookKey] = useState<string | null>(null);
-  const [hardcoverLinkBookKey, setHardcoverLinkBookKey] = useState<string | null>(null);
-  const [pageboundLinkBookKey, setPageboundLinkBookKey] = useState<string | null>(null);
-  const [neodbLinkBookKey, setNeoDBLinkBookKey] = useState<string | null>(null);
   // What the render reads from the book data: which books are loaded, not their configs, which
   // change on every page turn.
   useBookDataStore((s) => s.getBookData(bookKeys?.[0] ?? '')?.book);
   useBookDataStore((s) => s.getBookData(bookKeys?.[0] ?? '')?.bookDoc);
-  useBookDataStore((s) => (audiobookBookKey ? s.getBookData(audiobookBookKey)?.bookDoc : null));
   const [shareDialogState, setShareDialogState] = useState<{
     book: Book;
     cfi: string | null;
@@ -126,24 +108,7 @@ const ReaderContent: React.FC<{ ids?: string; settings: SystemSettings }> = ({ i
 
     const pathname = window.location.pathname;
     const bookIds = ids || searchParams?.get('ids') || pathname.split('/reader/')[1] || '';
-    const requestedIds = bookIds.split(BOOK_IDS_SEPARATOR).filter(Boolean);
-
-    // A streaming audiobook has no document to load - a deep link naming one
-    // (a stale bookmark, an "Open With" link, etc.) must not reach
-    // initViewState/loadBookContent. A lone audiobook id redirects to the
-    // player; one mixed into a multi-book deep link is just dropped, and the
-    // rest of the reader opens normally. Same split the library's own open
-    // paths use (src/utils/audiobook.ts), so a stray ABS id is handled
-    // identically everywhere it could turn up.
-    const { getBookByHash } = useLibraryStore.getState();
-    const { audiobookHash, readerIds: initialIds } = splitLibraryOpenIds(
-      requestedIds,
-      getBookByHash,
-    );
-    if (audiobookHash) {
-      router.replace(`/player?id=${audiobookHash}`);
-      return;
-    }
+    const initialIds = bookIds.split(BOOK_IDS_SEPARATOR).filter(Boolean);
     // Back from a page opened over the reader, e.g. the account page (#6607):
     // the books are still open, so show them again instead of loading anew.
     if (useReaderStore.getState().areBooksOpen(initialIds)) return;
@@ -173,35 +138,6 @@ const ReaderContent: React.FC<{ ids?: string; settings: SystemSettings }> = ({ i
       }
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  useEffect(() => {
-    const handleManageAudiobook = (event: CustomEvent) => {
-      const detail = event.detail as { bookKey?: string } | undefined;
-      if (detail?.bookKey) setAudiobookBookKey(detail.bookKey);
-    };
-    const handleLinkHardcoverBook = (event: CustomEvent) => {
-      const detail = event.detail as { bookKey?: string } | undefined;
-      if (detail?.bookKey) setHardcoverLinkBookKey(detail.bookKey);
-    };
-    const handleLinkPageboundBook = (event: CustomEvent) => {
-      const detail = event.detail as { bookKey?: string } | undefined;
-      if (detail?.bookKey) setPageboundLinkBookKey(detail.bookKey);
-    };
-    const handleLinkNeoDBBook = (event: CustomEvent) => {
-      const detail = event.detail as { bookKey?: string } | undefined;
-      if (detail?.bookKey) setNeoDBLinkBookKey(detail.bookKey);
-    };
-    eventDispatcher.on('manage-audiobook', handleManageAudiobook);
-    eventDispatcher.on('hardcover-link-book', handleLinkHardcoverBook);
-    eventDispatcher.on('pagebound-link-book', handleLinkPageboundBook);
-    eventDispatcher.on('neodb-link-book', handleLinkNeoDBBook);
-    return () => {
-      eventDispatcher.off('manage-audiobook', handleManageAudiobook);
-      eventDispatcher.off('hardcover-link-book', handleLinkHardcoverBook);
-      eventDispatcher.off('pagebound-link-book', handleLinkPageboundBook);
-      eventDispatcher.off('neodb-link-book', handleLinkNeoDBBook);
-    };
   }, []);
 
   useEffect(() => {
@@ -276,29 +212,15 @@ const ReaderContent: React.FC<{ ids?: string; settings: SystemSettings }> = ({ i
     const { isPrimary } = getViewState(bookKey) || {};
     if (isPrimary && book && config) {
       const settings = useSettingsStore.getState().settings;
-      eventDispatcher.dispatch('sync-book-progress', { bookKey });
-      eventDispatcher.dispatch('flush-kosync', { bookKey });
-      eventDispatcher.dispatch('flush-hardcover-sync', { bookKey });
-      // Persist locally before any remote flush. `beforeunload` and `quit-app`
-      // can unload the document while a flush is still in flight, and losing
-      // the reading position costs the user more than deferring a Notion push
-      // (the push is idempotent and resumes on the next sync).
       await saveConfig(envConfig, bookKey, config, settings);
       // saveConfig defers the library.json write by up to 30s, and closing the
       // last window quits the app on Windows/Linux before it lands: the shelf
       // then shows the old progress on the next launch (#6623).
       await flushPendingLibrarySave();
-      await Promise.race([
-        Promise.all([
-          eventDispatcher.dispatch('flush-notion-sync', { bookKey }),
-          eventDispatcher.dispatch('flush-obsidian-sync', { bookKey }),
-        ]),
-        new Promise<void>((resolve) => setTimeout(resolve, NOTION_FLUSH_TIMEOUT_MS)),
-      ]);
     }
   };
 
-  const saveConfigAndCloseBook = async (bookKey: string, keepTTSAlive = false) => {
+  const saveConfigAndCloseBook = async (bookKey: string) => {
     console.log('Closing book', bookKey);
 
     const viewState = getViewState(bookKey);
@@ -316,13 +238,6 @@ const ReaderContent: React.FC<{ ids?: string; settings: SystemSettings }> = ({ i
     } catch {
       console.info('Error closing book', bookKey);
     }
-    // Closes that keep the webview alive (back to library, Android back, pane
-    // dismiss) let a live TTS session continue in the background;
-    // webview-destroying closes (quit, window close, reload) hard-stop so the
-    // media session and Android foreground service tear down with the page.
-    eventDispatcher.dispatch(keepTTSAlive ? 'tts-close-book' : 'tts-stop', {
-      bookKey,
-    });
     await saveBookConfig(bookKey);
     clearViewState(bookKey);
   };
@@ -370,9 +285,9 @@ const ReaderContent: React.FC<{ ids?: string; settings: SystemSettings }> = ({ i
     return true;
   };
 
-  const closeBooks = async (keepTTSAlive: boolean) => {
+  const closeBooks = async () => {
     const currentSettings = useSettingsStore.getState().settings;
-    await Promise.all(bookKeys.map((key) => saveConfigAndCloseBook(key, keepTTSAlive)));
+    await Promise.all(bookKeys.map((key) => saveConfigAndCloseBook(key)));
     await saveSettings(envConfig, currentSettings);
   };
 
@@ -380,22 +295,18 @@ const ReaderContent: React.FC<{ ids?: string; settings: SystemSettings }> = ({ i
     const onClose = (event.detail as { onClose?: () => void } | undefined)?.onClose;
     await runNotebookTransition(bookKeys, async () => {
       const close = async () => {
-        await closeBooks(true);
+        await closeBooks();
         onClose?.();
       };
       await (onClose ? leaveToLibrary(close) : close());
     });
   };
 
-  // Also wired directly to beforeunload/quit-app/window-close, which pass an
-  // event object: only a literal `true` keeps TTS alive. Returns the close so
-  // the window-close and quit paths can await it before the app exits; a
-  // trigger that arrives mid-close joins the one already running.
+  // Returns the close so the window-close and quit paths can await it before
+  // the app exits; a trigger that arrives mid-close joins the one already running.
   const closingBooksRef = useRef<Promise<void> | null>(null);
-  const handleCloseBooks = (keepTTSAlive?: unknown) => {
-    closingBooksRef.current ??= runNotebookTransition(bookKeys, () =>
-      closeBooks(keepTTSAlive === true),
-    )
+  const handleCloseBooks = () => {
+    closingBooksRef.current ??= runNotebookTransition(bookKeys, () => closeBooks())
       .then(() => {})
       .finally(() => {
         closingBooksRef.current = null;
@@ -404,24 +315,16 @@ const ReaderContent: React.FC<{ ids?: string; settings: SystemSettings }> = ({ i
   };
 
   const handleCloseBooksToLibrary = async () => {
-    // SPA navigation in the main window (or on web) keeps the webview alive:
-    // TTS may continue headless. Non-main Tauri windows close their webview
-    // below, unless Read Aloud is live: its session and mini player belong to
-    // this webview, so they go to the library here as well (#7523).
     await runNotebookTransition(bookKeys, async () => {
-      if (
-        isTauriAppPlatform() &&
-        getCurrentWindow().label !== 'main' &&
-        !ttsSessionManager.getActiveSession()
-      ) {
-        await closeBooks(true);
+      if (isTauriAppPlatform() && getCurrentWindow().label !== 'main') {
+        await closeBooks();
         if (appService) {
           await ensureMainLibraryWindow(appService);
         }
         await getCurrentWindow().close();
       } else {
         await leaveToLibrary(async () => {
-          await closeBooks(true);
+          await closeBooks();
           navigateBackToLibrary();
         });
       }
@@ -429,12 +332,8 @@ const ReaderContent: React.FC<{ ids?: string; settings: SystemSettings }> = ({ i
   };
 
   const handleCloseBook = async (bookKey: string) => {
-    // Header X / pane close: an SPA-side close on web and the main window.
-    // The Tauri window branches below destroy their webview, so they are
-    // skipped while Read Aloud is live: the session keeps playing after the
-    // book closes, and its mini player lives in this webview's library (#7523).
     const closeBook = async () => {
-      await saveConfigAndCloseBook(bookKey, true);
+      await saveConfigAndCloseBook(bookKey);
       if (sideBarBookKey === bookKey) {
         setSideBarBookKey(getNextBookKey(sideBarBookKey));
       }
@@ -453,7 +352,7 @@ const ReaderContent: React.FC<{ ids?: string; settings: SystemSettings }> = ({ i
       await closeBook();
       if (isLastBook) {
         const openWithFiles = (await parseOpenWithFiles(appService)) || [];
-        if (appService?.hasWindow && !ttsSessionManager.getActiveSession()) {
+        if (appService?.hasWindow) {
           if (openWithFiles.length > 0) {
             void tauriHandleOnCloseWindow(handleCloseBooks).catch((error) => {
               console.info('Failed to register close-window listener:', error);
@@ -499,28 +398,6 @@ const ReaderContent: React.FC<{ ids?: string; settings: SystemSettings }> = ({ i
         onGoToLibrary={handleCloseBooksToLibrary}
       />
       {isSettingsDialogOpen && <SettingsDialog bookKey={settingsDialogBookKey} />}
-      {audiobookBookKey && getBookData(audiobookBookKey)?.bookDoc && (
-        <AudiobookPairingDialog
-          bookKey={audiobookBookKey}
-          bookDoc={getBookData(audiobookBookKey)!.bookDoc!}
-          onClose={() => setAudiobookBookKey(null)}
-        />
-      )}
-      {hardcoverLinkBookKey && (
-        <HardcoverLinkDialog
-          bookKey={hardcoverLinkBookKey}
-          onClose={() => setHardcoverLinkBookKey(null)}
-        />
-      )}
-      {pageboundLinkBookKey && (
-        <PageboundLinkDialog
-          bookKey={pageboundLinkBookKey}
-          onClose={() => setPageboundLinkBookKey(null)}
-        />
-      )}
-      {neodbLinkBookKey && (
-        <NeoDBLinkDialog bookKey={neodbLinkBookKey} onClose={() => setNeoDBLinkBookKey(null)} />
-      )}
       <Notebook />
       <LocalSendManager />
       {showDetailsBook && (

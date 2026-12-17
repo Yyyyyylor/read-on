@@ -20,10 +20,8 @@ import { useLibraryStore } from '@/store/libraryStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import {
   getActiveFileSyncBackends,
-  isReadestCloudStorageActive,
   cloudProviderDisplayName,
 } from '@/services/sync/cloudSyncProvider';
-import { isSyncCategoryEnabled } from '@/services/sync/syncCategories';
 import { isFeedBook } from '@/services/rss/feedBookUrl';
 import {
   TransferItem,
@@ -113,9 +111,9 @@ const TransferItemRow: React.FC<{
           {transfer.bookTitle}
         </div>
         <div className='text-base-content/60 text-xs'>
-          {(transfer.provider || transfer.kind === 'replica' || transfer.type !== 'download') && (
+          {transfer.provider && transfer.provider !== 'readest' && (
             <>
-              {cloudProviderDisplayName(transfer.provider ?? 'readest')}
+              {cloudProviderDisplayName(transfer.provider)}
               {' · '}
             </>
           )}
@@ -199,7 +197,6 @@ const TransferQueuePanel: React.FC = () => {
     clearCompleted,
     clearFailed,
     clearPending,
-    queueUpload,
     queueDownload,
   } = useTransferQueue();
 
@@ -208,29 +205,13 @@ const TransferQueuePanel: React.FC = () => {
   const onClose = () => setIsOpen(false);
   const divRef = useKeyDownActions({ onCancel: onClose, onConfirm: onClose });
 
-  // Queued downloads try every active file provider before Readest Cloud;
-  // queued uploads still target Readest Cloud storage.
   const settings = useSettingsStore((s) => s.settings);
-  const readestStorageActive = isReadestCloudStorageActive(settings);
-  // Uploads made with Books sync off never get a `books` row, so no other
-  // device could list them; the queue refuses them too.
-  const uploadAllowed = readestStorageActive && isSyncCategoryEnabled('book');
-
-  // Feed books are fileless (#5307): sweeping them into "Upload All" only fills
-  // the queue with transfers that can never resolve a source.
-  const booksToUpload = getVisibleLibrary().filter(
-    (book) => book.downloadedAt && !book.uploadedAt && !isFeedBook(book),
-  );
-  const downloadAllowed = readestStorageActive || getActiveFileSyncBackends(settings).length > 0;
+  const downloadAllowed = getActiveFileSyncBackends(settings).length > 0;
   const booksToDownload = downloadAllowed
     ? getVisibleLibrary().filter(
         (book) => book.uploadedAt && !book.downloadedAt && !isFeedBook(book),
       )
     : [];
-
-  const handleUploadAll = () => {
-    booksToUpload.forEach((book) => queueUpload(book));
-  };
 
   const handleDownloadAll = () => {
     // Background: a library-wide download must not toast once per book (#6418).
@@ -290,17 +271,6 @@ const TransferQueuePanel: React.FC = () => {
         <div className='border-base-300 flex items-center justify-between border-b p-4'>
           <h2 className='text-lg font-semibold'>{_('Cloud File Transfers')}</h2>
           <div className='flex items-center gap-2'>
-            {uploadAllowed && booksToUpload.length > 0 && (
-              <button
-                onClick={handleUploadAll}
-                className='btn btn-ghost btn-sm gap-1'
-                title={_('Upload All')}
-                aria-label={_('Upload All')}
-              >
-                <MdCloudUpload size={iconSize} />
-                <span className='text-xs'>{booksToUpload.length}</span>
-              </button>
-            )}
             {booksToDownload.length > 0 && (
               <button
                 onClick={handleDownloadAll}

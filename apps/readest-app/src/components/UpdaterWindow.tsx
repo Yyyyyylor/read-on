@@ -85,6 +85,12 @@ const TAURI_UPDATER_KEYS = new Set([
 // the byte count.
 const EINK_PROGRESS_INTERVAL_MS = 500;
 
+const isUpstreamUpdateDisabled = (
+  appService: { isWindowsApp?: boolean; isAndroidApp?: boolean } | null | undefined,
+) =>
+  Boolean(appService?.isWindowsApp || appService?.isAndroidApp) ||
+  (isTauriAppPlatform() && ['windows', 'android'].includes(osType()));
+
 export const UpdaterContent = ({
   latestVersion,
   lastVersion,
@@ -104,6 +110,7 @@ export const UpdaterContent = ({
     targetLang,
   });
   const { appService } = useEnv();
+  const isUpdateDisabled = isUpstreamUpdateDisabled(appService);
   const searchParams = useSearchParams();
   const currentVersion = getAppVersion();
   const [newVersion, setNewVersion] = useState(
@@ -391,13 +398,14 @@ export const UpdaterContent = ({
         setError(_('Failed to check for updates'));
       }
     };
-    if (appService?.hasUpdater && checkUpdate) {
+    if (!isUpdateDisabled && appService?.hasUpdater && checkUpdate) {
       checkForUpdates();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [appService?.hasUpdater, nightlyUpdate]);
+  }, [appService?.hasUpdater, isUpdateDisabled, nightlyUpdate]);
 
   useEffect(() => {
+    if (isUpdateDisabled) return;
     if (latestVersion) {
       setNewVersion(latestVersion);
     }
@@ -413,7 +421,7 @@ export const UpdaterContent = ({
       } as GenericUpdate);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [latestVersion, lastVersion, checkUpdate]);
+  }, [latestVersion, lastVersion, checkUpdate, isUpdateDisabled]);
 
   useEffect(() => {
     const fetchChangelogs = async (fromVersion: string): Promise<Changelog[]> => {
@@ -470,11 +478,11 @@ export const UpdaterContent = ({
       setChangelogs(changelogs);
       setLastShownReleaseNotesVersion(newVersion);
     };
-    if (update) {
+    if (!isUpdateDisabled && update) {
       updateChangelogs(update);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [update]);
+  }, [update, isUpdateDisabled]);
 
   useEffect(() => {
     setIsMounted(true);
@@ -536,7 +544,7 @@ export const UpdaterContent = ({
     }
   };
 
-  if (!isMounted) {
+  if (!isMounted || isUpdateDisabled) {
     return null;
   }
 
@@ -631,17 +639,6 @@ export const UpdaterContent = ({
                         {_('Check Update')}
                       </Link>
                     )}
-
-                    {appService?.isAndroidApp && (
-                      <Link
-                        href='https://play.google.com/store/apps/details?id=com.bilingify.readest'
-                        target='_blank'
-                        rel='noopener noreferrer'
-                        className='btn btn-primary btn-sm'
-                      >
-                        {_('Check Update')}
-                      </Link>
-                    )}
                   </div>
                 ) : (
                   <div className='flex'>
@@ -712,6 +709,8 @@ export const setUpdaterWindowVisible = (
 
 export const UpdaterWindow = () => {
   const _ = useTranslation();
+  const { appService } = useEnv();
+  const isUpdateDisabled = isUpstreamUpdateDisabled(appService);
   const [latestVersion, setLatestVersion] = useState('');
   const [lastVersion, setLastVersion] = useState('');
   const [checkUpdate, setCheckUpdate] = useState(true);
@@ -719,6 +718,7 @@ export const UpdaterWindow = () => {
   const [isOpen, setIsOpen] = useState(false);
 
   useEffect(() => {
+    if (isUpdateDisabled) return;
     const handleCustomEvent = (event: CustomEvent) => {
       const { visible, latestVersion, lastVersion, checkUpdate, nightlyUpdate } = event.detail;
       setIsOpen(visible);
@@ -742,7 +742,11 @@ export const UpdaterWindow = () => {
         el.removeEventListener('setDialogVisibility', handleCustomEvent as EventListener);
       }
     };
-  }, []);
+  }, [isUpdateDisabled]);
+
+  if (isUpdateDisabled) {
+    return null;
+  }
 
   return (
     <Dialog

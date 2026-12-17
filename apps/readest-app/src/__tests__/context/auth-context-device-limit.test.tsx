@@ -1,8 +1,7 @@
 // @vitest-environment happy-dom
-// A sign-in held at the Free plan's device limit stays out of the app: the
-// login page lists the devices, and nothing else may treat the account as
-// signed in, now or after a restart, until one of them is signed out.
-import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+// No legacy SDK event or direct login may reactivate device checks.
+import type { User } from '@supabase/supabase-js';
+import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 type Listener = (event: string, session: unknown) => void;
@@ -50,15 +49,25 @@ const session = (token: string) => ({ access_token: token, refresh_token: 'r', u
 const BLOCKED = { devices: [], limit: 3, blocked: true };
 const ALLOWED = { devices: [], limit: 3, blocked: false };
 
-const renderAuth = () => renderHook(() => useAuth(), { wrapper: AuthProvider }).result;
+const renderAuth = () => {
+  const auth = renderHook(() => useAuth(), { wrapper: AuthProvider }).result;
+  expect(h.listener).toBeUndefined();
+  act(() => auth.current.login('direct-token', user as unknown as User));
+  expect(auth.current.token).toBeNull();
+  expect(auth.current.user).toBeNull();
+  return auth;
+};
 
 beforeEach(() => {
   localStorage.clear();
+  h.listener = undefined;
   h.hasDeviceLimit.mockReturnValue(true);
   h.fetchSyncDevices.mockResolvedValue(ALLOWED);
 });
 
 afterEach(() => {
+  expect(h.fetchSyncDevices).not.toHaveBeenCalled();
+  expect(h.refreshSession).not.toHaveBeenCalled();
   cleanup();
   vi.clearAllMocks();
 });
@@ -69,7 +78,7 @@ it('keeps a sign-in over the device limit out of the app', async () => {
 
   act(() => h.listener?.('SIGNED_IN', session('held-token')));
 
-  await waitFor(() => expect(h.fetchSyncDevices).toHaveBeenCalledWith('held-token'));
+  expect(h.fetchSyncDevices).not.toHaveBeenCalled();
   await act(async () => {});
   expect(auth.current.token).toBeNull();
   expect(auth.current.user).toBeNull();
@@ -80,23 +89,25 @@ it('keeps a sign-in over the device limit out of the app', async () => {
 // Restarting the app while the device list was open restores the held
 // session from the SDK's storage; it must still not count as signed in.
 it('keeps a held session out after a restart', async () => {
+  localStorage.setItem('sb-readest-auth-token', JSON.stringify(session('held-token')));
   h.fetchSyncDevices.mockResolvedValue(BLOCKED);
   const auth = renderAuth();
 
   act(() => h.listener?.('INITIAL_SESSION', session('held-token')));
 
-  await waitFor(() => expect(h.fetchSyncDevices).toHaveBeenCalledWith('held-token'));
+  expect(h.fetchSyncDevices).not.toHaveBeenCalled();
   await act(async () => {});
   expect(auth.current.token).toBeNull();
 });
 
-it('signs in once the check lets the device in', async () => {
+it('ignores a sign-in even on an allowed device', async () => {
   const auth = renderAuth();
 
   act(() => h.listener?.('SIGNED_IN', session('new-token')));
 
-  await waitFor(() => expect(auth.current.token).toBe('new-token'));
-  expect(localStorage.getItem('token')).toBe('new-token');
+  expect(h.fetchSyncDevices).not.toHaveBeenCalled();
+  expect(auth.current.token).toBeNull();
+  expect(localStorage.getItem('token')).toBeNull();
 });
 
 // The browser aborts a check still running when the page reloads; taking that
@@ -107,7 +118,7 @@ it('does not sign in when the device check fails', async () => {
 
   act(() => h.listener?.('SIGNED_IN', session('new-token')));
 
-  await waitFor(() => expect(h.fetchSyncDevices).toHaveBeenCalledWith('new-token'));
+  expect(h.fetchSyncDevices).not.toHaveBeenCalled();
   await act(async () => {});
   expect(auth.current.token).toBeNull();
   expect(localStorage.getItem('user')).toBeNull();
@@ -119,7 +130,7 @@ it('does not check a device that is already signed in', () => {
 
   act(() => h.listener?.('TOKEN_REFRESHED', session('refreshed-token')));
 
-  expect(auth.current.token).toBe('refreshed-token');
+  expect(auth.current.token).toBeNull();
   expect(h.fetchSyncDevices).not.toHaveBeenCalled();
 });
 

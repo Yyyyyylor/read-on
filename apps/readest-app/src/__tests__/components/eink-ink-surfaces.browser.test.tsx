@@ -62,9 +62,6 @@ vi.mock('@/services/localsend/service', () => ({
 
 const { default: DeleteConfirmAlert } = await import('@/components/DeleteConfirmAlert');
 const { default: PageJumpInput } = await import('@/app/reader/components/footerbar/PageJumpInput');
-const { default: TTSFollowIndicator } = await import(
-  '@/app/reader/components/tts/TTSFollowIndicator'
-);
 const { default: DevicePickerDialog } = await import('@/components/localsend/DevicePickerDialog');
 await import('@/styles/globals.css');
 
@@ -205,28 +202,6 @@ describe('e-ink ink surfaces (#8115)', () => {
     const { 'bg-base-content/10': tint } = resolve(['bg-base-content/10']);
 
     expect(style(editPageJump()).backgroundColor).toBe(tint);
-  });
-
-  it('draws the Following audio pill on paper', () => {
-    setMode(true);
-    const { 'bg-base-100': paper, 'bg-base-content': ink } = resolve([
-      'bg-base-100',
-      'bg-base-content',
-    ]);
-    render(<TTSFollowIndicator status='following' />);
-    const pill = document.querySelector('[role="status"]')!;
-
-    expect(style(pill).backgroundColor).toBe(paper);
-    expect(style(pill).borderTopColor).toBe(ink);
-    expect(style(pill).color).toBe(ink);
-  });
-
-  it('keeps the Following audio pill tint off e-ink', () => {
-    setMode(false);
-    const { 'bg-base-content/10': tint } = resolve(['bg-base-content/10']);
-    render(<TTSFollowIndicator status='following' />);
-
-    expect(style(document.querySelector('[role="status"]')!).backgroundColor).toBe(tint);
   });
 
   it('draws every bordered BookDrop badge on paper', () => {

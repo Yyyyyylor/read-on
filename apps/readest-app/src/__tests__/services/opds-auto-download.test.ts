@@ -789,8 +789,8 @@ describe('OPDS auto-download orchestrator', () => {
   });
 
   // Auto-download imports a BookOrbit entry the same way the catalog's
-  // download button does, so it pairs the narration the same way (#8684).
-  it('pairs the BookOrbit audiobook of an auto-downloaded entry', async () => {
+  // download button does, without importing its narration (#8684).
+  it('downloads the entry without pairing BookOrbit audio', async () => {
     freshStatePerLoad();
     vi.mocked(downloadFile).mockResolvedValue({ 'content-disposition': '' });
     const audioHref = 'https://bo.example.com/api/v1/opds/42/download?fileId=2';
@@ -811,11 +811,6 @@ describe('OPDS auto-download orchestrator', () => {
     const result = await syncSubscribedCatalogs(catalogs, appService, []);
 
     expect(result.totalNewBooks).toBe(1);
-    expect(autoPairBookOrbitFromOPDS).toHaveBeenCalledWith(
-      expect.objectContaining({ hash: 'abc123' }),
-      [audioHref],
-      appService,
-      expect.anything(),
-    );
+    expect(autoPairBookOrbitFromOPDS).not.toHaveBeenCalled();
   });
 });

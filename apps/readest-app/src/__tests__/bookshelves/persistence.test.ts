@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import * as policy from '@/services/sync/cloudSyncProvider';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { HlcGenerator } from '@/libs/crdt';
@@ -48,7 +49,25 @@ beforeEach(() => {
     saveSettings: mocks.saveSettings,
   });
 });
+it('saves a local draft without handing it to a stale replica manager', async () => {
+  mocks.connected = true;
+  const base = readBookshelves(useSettingsStore.getState().settings);
+  const custom = createBookshelf('Offline');
+  await saveBookshelfDraft(env, base, [custom, ...base]);
+  expect(mocks.saveSettings).toHaveBeenCalledOnce();
+  expect(
+    readBookshelves(useSettingsStore.getState().settings).some((row) => row.id === custom.id),
+  ).toBe(true);
+  expect(mocks.markDirty).not.toHaveBeenCalled();
+});
 describe('bookshelf persistence and sync integration', () => {
+  // This suite exercises the retained algorithm against the in-memory client.
+  // The actual application policy is tested separately, without this spy.
+  beforeEach(() => {
+    const channel = vi.spyOn(policy, 'isReadestCloudEnabled').mockReturnValue(true);
+    return () => channel.mockRestore();
+  });
+
   it('exposes planned revision stamps before writing settings, HLC or journal rows', async () => {
     const base = readBookshelves(useSettingsStore.getState().settings);
     const entries = () =>

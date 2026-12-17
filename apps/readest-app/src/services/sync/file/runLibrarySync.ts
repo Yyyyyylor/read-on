@@ -14,11 +14,9 @@ import { useSettingsStore } from '@/store/settingsStore';
 import { useLibraryStore } from '@/store/libraryStore';
 import { useFileSyncStore } from '@/store/fileSyncStore';
 import { useCustomFontStore } from '@/store/customFontStore';
-import { isWebAppPlatform } from '@/services/environment';
-import { hasValidWebDriveToken } from '@/services/sync/providers/gdrive/auth/webTokenStore';
-import { isICloudSupportedPlatform } from '@/services/sync/providers/icloud/buildICloudProvider';
 import {
   getActiveFileSyncBackends,
+  isSupportedFileSyncBackend,
   settingsKeyForBackend,
 } from '@/services/sync/cloudSyncProvider';
 import {
@@ -29,25 +27,7 @@ import { createAppLocalStore } from '@/services/sync/file/appLocalStore';
 import { FileSyncEngine, type SyncLibraryResult } from '@/services/sync/file/engine';
 import { downloadFont, syncFonts } from '@/services/sync/file/fonts';
 
-/**
- * Whether a backend's transport can work at all right now. Web Google Drive
- * tokens are session-scoped with no refresh; once expired, every run aborts with
- * a terminal AUTH_FAILED on the index pull. Skipping is quieter than failing:
- * the Drive settings form already shows a Reconnect CTA, and a doomed request on
- * every library change would just spam the log and the row's error state.
- *
- * This lives in the runner, not the hooks, so the manual "Sync now", the library
- * auto-sync, and the reader's per-book sync all honour it.
- *
- * iCloud is additionally platform-gated: its `enabled` flag can reach a
- * Windows/Android/web device via a settings backup restore, and only the
- * iOS/macOS Tauri apps can reach a ubiquity container.
- */
-export const canBackendRun = (kind: FileSyncBackendKind): boolean => {
-  if (kind === 'gdrive' && isWebAppPlatform() && !hasValidWebDriveToken()) return false;
-  if (kind === 'icloud' && !isICloudSupportedPlatform()) return false;
-  return true;
-};
+export const canBackendRun = isSupportedFileSyncBackend;
 
 /**
  * The enabled backends that can ACTUALLY sync right now — {@link

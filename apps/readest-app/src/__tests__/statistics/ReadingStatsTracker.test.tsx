@@ -222,7 +222,7 @@ describe('ReadingStatsTracker while TTS plays', () => {
     ]);
   });
 
-  it('stops recording page dwell while TTS is playing', async () => {
+  it('records both pages despite stale playback events', async () => {
     const { rerender } = mount();
     await settle();
     await emitPlaybackState('playing');
@@ -235,7 +235,10 @@ describe('ReadingStatsTracker while TTS plays', () => {
     rerender(<ReadingStatsTracker bookKey={BOOK_KEY} />);
     await settle();
 
-    expect(mocks.db.recordEvents).not.toHaveBeenCalled();
+    expect(savedEvents().map((e) => [e.page, e.duration])).toEqual([
+      [1, 30],
+      [2, 30],
+    ]);
   });
 
   it('resumes recording once TTS stops', async () => {
@@ -253,7 +256,7 @@ describe('ReadingStatsTracker while TTS plays', () => {
     expect(mocks.db.recordEvents).toHaveBeenCalled();
   });
 
-  it('starts dormant when mounted into an already-playing session', async () => {
+  it('records dwell even with a stale playing state', async () => {
     mocks.playbackState = 'playing';
     const { rerender } = mount();
     await settle();
@@ -263,7 +266,7 @@ describe('ReadingStatsTracker while TTS plays', () => {
     rerender(<ReadingStatsTracker bookKey={BOOK_KEY} />);
     await settle();
 
-    expect(mocks.db.recordEvents).not.toHaveBeenCalled();
+    expect(savedEvents().map((e) => [e.page, e.duration])).toEqual([[1, 30]]);
   });
 
   // RSVP speed reading reports each word it shows, at its place in the book.
@@ -366,7 +369,7 @@ describe('ReadingStatsTracker while TTS plays', () => {
     ]);
   });
 
-  it('leaves RSVP time to the TTS recorder while TTS plays', async () => {
+  it('records RSVP time despite a stale playback event', async () => {
     const { unmount } = mount();
     await settle();
     await emitPlaybackState('playing');
@@ -378,7 +381,10 @@ describe('ReadingStatsTracker while TTS plays', () => {
     unmount();
     await settle();
 
-    expect(mocks.db.recordEvents).not.toHaveBeenCalled();
+    expect(savedEvents().map((e) => [e.page, e.duration])).toEqual([
+      [3, 25],
+      [4, 25],
+    ]);
   });
 
   it('keeps recording when another book is the one being read aloud', async () => {

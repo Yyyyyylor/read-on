@@ -1,15 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, cleanup, screen } from '@testing-library/react';
-
-/**
- * The pairing opt-in on an incoming Nearby BookDrop request.
- *
- * The locked (no entitlement) variant must stay legible: daisyUI drops a
- * `disabled` box to `opacity: .2` on top of an already 20%-opacity border, so
- * marking it disabled made the control indistinguishable from the dialog
- * surface. The row itself is the control, so the box is decorative.
- */
+import { render, cleanup, screen, fireEvent } from '@testing-library/react';
 
 vi.mock('@/hooks/useTranslation', () => ({
   useTranslation: () => (s: string, o?: Record<string, unknown>) =>
@@ -64,15 +55,16 @@ describe('ReceiveRequestDialog pairing opt-in', () => {
     expect(screen.queryAllByRole('radio')).toHaveLength(0);
   });
 
-  it('keeps the locked box at full opacity rather than marking it disabled', () => {
-    renderDialog();
-    expect(screen.getByText('Premium')).toBeTruthy();
-    const box = document.querySelector('input[type="checkbox"]') as HTMLInputElement | null;
-    expect(box).not.toBeNull();
-    // `disabled` is what triggers daisyUI's opacity:.2 washout.
-    expect(box!.disabled).toBe(false);
-    expect(box!.checked).toBe(false);
-    expect(box!.className).toContain('border-base-content/45');
+  it('accepts once without exposing a subscription link or pairing by default', () => {
+    const onAccept = vi.fn();
+    render(
+      <ReceiveRequestDialog request={request as never} onAccept={onAccept} onDecline={vi.fn()} />,
+    );
+    expect(screen.queryByText('Premium')).toBeNull();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(onAccept).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('Accept'));
+    expect(onAccept).toHaveBeenCalledExactlyOnceWith(['f1'], false);
   });
 
   it('passes the book count to the title so i18next can pluralise it', () => {

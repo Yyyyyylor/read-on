@@ -170,21 +170,24 @@ describe('KeyboardShortcutsSettings', () => {
     });
   });
 
-  test('moves the highlight button from sentence to paragraph (#6060)', async () => {
+  test('moves the highlight button between available actions (#6060)', async () => {
+    localStorage.setItem(
+      'customShortcuts',
+      JSON.stringify({ onToggleNotebook: ['n', MEDIA_HIGHLIGHT_KEY] }),
+    );
     render(<KeyboardShortcutsSettings onBack={vi.fn()} />);
-    expect(screen.getByLabelText('Highlight Current Sentence: Highlight Button')).toBeTruthy();
-
-    fireEvent.click(screen.getByLabelText('Highlight Current Paragraph: Set key'));
+    expect(screen.queryByLabelText('Highlight Current Sentence: Highlight Button')).toBeNull();
+    expect(screen.getByLabelText('Toggle Notebook: Highlight Button')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Toggle Table of Contents: Set key'));
     await act(() => eventDispatcher.dispatch('shortcut-button', { key: MEDIA_HIGHLIGHT_KEY }));
     fireEvent.click(screen.getByText('Replace'));
-
-    expect(screen.getByLabelText('Highlight Current Paragraph: Highlight Button')).toBeTruthy();
+    expect(screen.getByLabelText('Toggle Table of Contents: Highlight Button')).toBeTruthy();
+    expect(screen.getByLabelText('Toggle Notebook: N')).toBeTruthy();
+    expect(screen.queryByLabelText('Toggle Notebook: Highlight Button')).toBeNull();
     expect(JSON.parse(localStorage.getItem('customShortcuts') ?? '{}')).toEqual({
-      onTTSHighlightSentence: ['shift+m'],
-      onTTSHighlightParagraph: [MEDIA_HIGHLIGHT_KEY],
+      onOpenTableOfContents: [MEDIA_HIGHLIGHT_KEY],
     });
   });
-
   test('records the first binding of an unbound action', () => {
     render(<KeyboardShortcutsSettings onBack={vi.fn()} />);
 

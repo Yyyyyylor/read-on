@@ -24,9 +24,9 @@ describe('parseBookDeepLink', () => {
   it('opens at the cfi a link carries, as an Anki card links back to a sentence', () => {
     const cfi = 'epubcfi(/6/4!/4/2,/1:0,/1:5)';
     const link = buildBookAppLink('abc123', cfi);
-    expect(link).toBe('readest://book/abc123?cfi=epubcfi(%2F6%2F4!%2F4%2F2%2C%2F1%3A0%2C%2F1%3A5)');
+    expect(link).toBe('readon://book/abc123?cfi=epubcfi(%2F6%2F4!%2F4%2F2%2C%2F1%3A0%2C%2F1%3A5)');
     expect(parseBookDeepLink(link)).toEqual({ bookHash: 'abc123', cfi });
-    expect(buildBookAppLink('abc123')).toBe('readest://book/abc123');
+    expect(buildBookAppLink('abc123')).toBe('readon://book/abc123');
   });
   it('does NOT match the annotation form', () => {
     expect(parseBookDeepLink('readest://book/abc123/annotation/n1')).toBeNull();

@@ -76,6 +76,36 @@ export const deserializeConfig = (
   defaultSearchConfig: BookSearchConfig,
 ): BookConfig => {
   const config = JSON.parse(str) as BookConfig;
+  const validTime = (time: number) => Number.isFinite(time) && time >= 0;
+  const ids = new Set<string>();
+  if (
+    !config ||
+    typeof config !== 'object' ||
+    Array.isArray(config) ||
+    (config.updatedAt !== undefined && !validTime(config.updatedAt)) ||
+    [config.viewSettings, config.searchConfig].some(
+      (value) =>
+        value !== undefined && (!value || typeof value !== 'object' || Array.isArray(value)),
+    ) ||
+    (config.schemaVersion !== undefined &&
+      (!Number.isInteger(config.schemaVersion) ||
+        config.schemaVersion < 0 ||
+        config.schemaVersion > BOOK_CONFIG_SCHEMA_VERSION)) ||
+    (config.booknotes !== undefined &&
+      (!Array.isArray(config.booknotes) ||
+        config.booknotes.some((note) => {
+          if (typeof note?.id !== 'string' || !note.id.trim() || ids.has(note.id)) return true;
+          if (
+            !validTime(note.updatedAt) ||
+            (note.createdAt !== undefined && !validTime(note.createdAt)) ||
+            (note.deletedAt != null && !validTime(note.deletedAt))
+          )
+            return true;
+          ids.add(note.id);
+          return false;
+        })))
+  )
+    throw new Error('Invalid local book config');
   const { viewSettings, searchConfig } = config;
   config.viewSettings = { ...globalViewSettings, ...viewSettings };
   // A book's proofread rules are its own list. The library's rules stay in the

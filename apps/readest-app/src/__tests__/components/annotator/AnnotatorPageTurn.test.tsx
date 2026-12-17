@@ -301,7 +301,7 @@ describe('Annotator on a page turn', () => {
     turnTo('epubcfi(/6/4!/4,/2/1:0,/8/1:9)', 2);
 
     expect(h.view.addAnnotation).toHaveBeenCalledWith(expect.objectContaining({ id: 'a1' }));
-    expect(h.followers).toBeGreaterThan(followers);
+    expect(h.followers).toBe(followers);
     expect(h.renders).toBe(renders);
   });
 

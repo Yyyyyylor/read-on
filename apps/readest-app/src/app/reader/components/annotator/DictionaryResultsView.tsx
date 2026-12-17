@@ -31,7 +31,6 @@ import Select from '@/components/Select';
 import { buildLookupCandidates } from '@/services/dictionaries/lookupCandidates';
 import { isTauriAppPlatform } from '@/services/environment';
 import { getDirFromUILanguage } from '@/utils/rtl';
-import { cancelWordPronounce, pronounceWord, warmWordAudio } from '@/services/tts/wordPronouncer';
 import {
   getBuiltinWebSearch,
   substituteUrlTemplate,
@@ -137,10 +136,6 @@ export interface DictionaryResultsState {
   /** Data URL of the entry image being shown full screen, or `null` (#6018). */
   zoomedImageSrc: string | null;
   closeZoomedImage: () => void;
-  /** Whether the current word is being fetched/spoken by the TTS engine (#4876). */
-  isSpeaking: boolean;
-  /** Pronounce the current word via Edge TTS (falling back to platform speech). */
-  speakWord: () => void;
   /** Vocabulary language for the header chips; unset hides them. */
   vocabularyLang?: string;
   manualVocabularyOccurrence?: VocabularyOccurrence;
@@ -280,32 +275,10 @@ export function useDictionaryResults({
     setHistoryStack((prev) => (prev.length > 1 ? prev.slice(0, -1) : prev));
   }, []);
 
-  // Pronounce the current headword (#4876). `isSpeaking` covers both the
-  // Edge fetch and playback so the header button can show one active state.
-  const [isSpeaking, setIsSpeaking] = useState(false);
   const langCode = typeof lang === 'string' ? lang : Array.isArray(lang) ? lang[0] : undefined;
   // The X-Ray alone looks again when the book's X-Ray grows.
   const xrayRevision = useXRayStore((s) => (xrayOnly ? s.revision : 0));
   const loadKey = `${currentWord}::${langCode || ''}::${xrayRevision}`;
-  const speakWord = useCallback(() => {
-    // Warm the audio context synchronously inside the click gesture; the
-    // synth/play happens after a network await, outside the gesture window.
-    warmWordAudio();
-    setIsSpeaking(true);
-    void pronounceWord(currentWord, langCode, { appService }, (status) => {
-      if (status !== 'playing') setIsSpeaking(false);
-    });
-  }, [currentWord, langCode, appService]);
-
-  // Stop any in-flight pronunciation when the word changes (in-content
-  // navigation / reopen) or the popup unmounts.
-  useEffect(() => {
-    return () => cancelWordPronounce();
-  }, []);
-  useEffect(() => {
-    cancelWordPronounce();
-    setIsSpeaking(false);
-  }, [currentWord]);
 
   const toggleExpanded = useCallback((id: string) => {
     setCards((prev) => {
@@ -591,8 +564,6 @@ export function useDictionaryResults({
     fontScale: settings.fontScale ?? 1,
     zoomedImageSrc,
     closeZoomedImage,
-    isSpeaking,
-    speakWord,
     vocabularyLang: capture?.lang,
     manualVocabularyOccurrence:
       !saveLookups && historyStack.length === 1 ? capture?.occurrence : undefined,

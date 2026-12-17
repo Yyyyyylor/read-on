@@ -1,4 +1,5 @@
 // @vitest-environment node
+import * as policy from '@/services/sync/cloudSyncProvider';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   pullVocabulary,
@@ -197,7 +198,24 @@ describe('pushVocabulary', () => {
   });
 });
 
+it('keeps dirty vocabulary without resolving upstream dependencies on legacy opt-in', async () => {
+  useSettingsStore.setState({
+    settings: { syncCategories: { vocabulary: true } } as unknown as SystemSettings,
+  });
+  useVocabularyStore.getState().ensureEntry('offline', 'en');
+  const factory = vi.fn(async () => makeDeps());
+  await syncVocabulary(factory);
+  expect(factory).not.toHaveBeenCalled();
+  expect(useVocabularyStore.getState().entries['en:offline']!.dirty).toBeTruthy();
+});
 describe('syncVocabulary', () => {
+  // This suite exercises the retained algorithm against the in-memory client.
+  // The actual application policy is tested separately, without this spy.
+  beforeEach(() => {
+    const channel = vi.spyOn(policy, 'isReadestCloudEnabled').mockReturnValue(true);
+    return () => channel.mockRestore();
+  });
+
   it('runs once more when a sync is asked for while one is running', async () => {
     useSettingsStore.setState({ settings: { syncCategories: {} } as unknown as SystemSettings });
     let release!: () => void;

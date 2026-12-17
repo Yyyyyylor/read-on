@@ -59,8 +59,6 @@ const DictionarySheet: React.FC<DictionarySheetProps> = ({
           goBack={state.goBack}
           onManage={onManage}
           onPin={onPin && handlePin}
-          onSpeak={state.speakWord}
-          speaking={state.isSpeaking}
           vocabularyLang={state.vocabularyLang}
           manualVocabularyOccurrence={state.manualVocabularyOccurrence}
         />

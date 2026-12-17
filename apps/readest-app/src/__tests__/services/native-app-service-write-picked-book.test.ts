@@ -8,6 +8,8 @@ const copyURIToPathMock = vi.fn().mockResolvedValue({ success: true });
 vi.mock('@tauri-apps/plugin-os', () => ({ type: () => 'android' }));
 
 vi.mock('@tauri-apps/plugin-fs', () => ({
+  readDir: vi.fn(),
+  stat: vi.fn(),
   exists: vi.fn().mockResolvedValue(true),
   mkdir: vi.fn().mockResolvedValue(undefined),
   copyFile: (...args: unknown[]) => fsCopyFileMock(...args),
@@ -23,9 +25,9 @@ vi.mock('@tauri-apps/api/core', () => ({
 vi.mock('@tauri-apps/api/path', () => ({
   join: (...parts: string[]) => Promise.resolve(parts.join('/')),
   basename: (p: string) => Promise.resolve(p.split('/').pop() ?? p),
-  appDataDir: () => Promise.resolve('/data/user/0/com.bilingify.readest'),
+  appDataDir: () => Promise.resolve('/data/user/0/io.github.yyyyyylor.readon'),
   appConfigDir: () => Promise.resolve('/tmp/app-config'),
-  appCacheDir: () => Promise.resolve('/data/user/0/com.bilingify.readest/cache'),
+  appCacheDir: () => Promise.resolve('/data/user/0/io.github.yyyyyylor.readon/cache'),
   appLogDir: () => Promise.resolve('/tmp/app-log'),
   tempDir: () => Promise.resolve('/tmp'),
 }));
@@ -69,22 +71,44 @@ describe('nativeFileSystem.writeFile with a picked NativeFile', () => {
 
     expect(copyURIToPathMock).toHaveBeenCalledWith({
       uri,
-      dst: '/data/user/0/com.bilingify.readest/Readest/Books/hash-8307/HP1.epub',
+      dst: '/data/user/0/io.github.yyyyyylor.readon/ReadOn/Books/hash-8307/HP1.epub',
     });
     expect(fsWriteFileMock).not.toHaveBeenCalled();
   });
 
   test('still copies a file path with the Rust copy', async () => {
-    const cached = '/data/user/0/com.bilingify.readest/cache/0b1e.epub';
+    const cached = '/data/user/0/io.github.yyyyyylor.readon/cache/0b1e.epub';
 
     await nativeFileSystem.writeFile('hash-8307/HP1.epub', 'Books', new NativeFile(cached));
 
     expect(fsCopyFileMock).toHaveBeenCalledWith(
       cached,
-      'Readest/Books/hash-8307/HP1.epub',
+      'ReadOn/Books/hash-8307/HP1.epub',
       expect.objectContaining({ toPathBaseDir: 14 }),
     );
     expect(copyURIToPathMock).not.toHaveBeenCalled();
     expect(fsWriteFileMock).not.toHaveBeenCalled();
   });
+});
+
+test('strict config check only accepts an explicit missing file', async () => {
+  const { stat } = await import('@tauri-apps/plugin-fs');
+  vi.mocked(stat)
+    .mockRejectedValueOnce('permission denied (os error 13)')
+    .mockRejectedValueOnce('not found (os error 2)');
+  await expect(nativeFileSystem.exists('hash/config.json', 'Books', true)).rejects.toBe(
+    'permission denied (os error 13)',
+  );
+  await expect(nativeFileSystem.exists('hash/config.json', 'Books', true)).resolves.toBe(false);
+});
+
+test('strict migration scan rejects a failed file stat', async () => {
+  const { stat, readDir } = await import('@tauri-apps/plugin-fs');
+  vi.mocked(readDir).mockResolvedValueOnce([
+    { name: 'config.json', isFile: true, isDirectory: false, isSymlink: false },
+  ]);
+  vi.mocked(stat).mockRejectedValueOnce(Error('denied'));
+  await expect(nativeFileSystem.readDir('/tmp/example', 'None', undefined, true)).rejects.toThrow(
+    'denied',
+  );
 });

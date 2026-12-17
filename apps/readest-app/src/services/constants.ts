@@ -55,10 +55,12 @@ import {
 import { DEFAULT_ANNOTATION_TOOLBAR_ITEMS } from '@/utils/annotationToolbar';
 import { DEFAULT_PARAGRAPH_GAP_SEC, DEFAULT_SENTENCE_GAP_SEC } from './tts/gap';
 
-export const DATA_SUBDIR = 'Readest';
+// A custom library root may also contain the official client's data.
+// The remote paths below are part of the existing wire format.
+export const DATA_SUBDIR = 'ReadOn';
 export const LOCAL_BOOKS_SUBDIR = `${DATA_SUBDIR}/Books`;
-export const CLOUD_BOOKS_SUBDIR = `${DATA_SUBDIR}/Books`;
-export const CLOUD_REPLICAS_SUBDIR = `${DATA_SUBDIR}/Replicas`;
+export const CLOUD_BOOKS_SUBDIR = 'Readest/Books';
+export const CLOUD_REPLICAS_SUBDIR = 'Readest/Replicas';
 export const LOCAL_FONTS_SUBDIR = `${DATA_SUBDIR}/Fonts`;
 export const LOCAL_IMAGES_SUBDIR = `${DATA_SUBDIR}/Images`;
 export const LOCAL_DICTIONARIES_SUBDIR = `${DATA_SUBDIR}/Dictionaries`;

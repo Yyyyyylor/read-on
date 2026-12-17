@@ -116,13 +116,11 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(runFileBookDownload).mockResolvedValue(true);
   localStorage.clear();
-  // Book uploads are gated on the selected cloud sync provider and
-  // deferred until settings hydrate; hydrate with Readest Cloud selected
-  // so the pre-gating behavior under test is preserved.
+  // Exercise queue semantics with the supported file provider.
   useSettingsStore.setState({
     settings: {
       version: 1,
-      webdav: { enabled: false },
+      webdav: { enabled: true },
       googleDrive: { enabled: false },
     } as SystemSettings,
   });
@@ -234,7 +232,10 @@ describe('TransferManager', () => {
       ]);
       transferManager.queueDownload(book);
       await vi.advanceTimersByTimeAsync(500);
-      expect(first['downloadBook']).toHaveBeenCalledTimes(1);
+      expect(runFileBookDownload).toHaveBeenCalledOnce();
+      const env = vi.mocked(runFileBookDownload).mock.calls[0]![0];
+      expect(await env.getAppService()).toBe(first);
+      expect(first['downloadBook']).not.toHaveBeenCalled();
       expect(second['downloadBook']).not.toHaveBeenCalled();
     });
 
@@ -260,7 +261,7 @@ describe('TransferManager', () => {
       expect(result).toBeNull();
     });
 
-    test('queues an upload and returns a transfer id', async () => {
+    test('rejects direct uploads while WebDAV owns library publication', async () => {
       const appService = makeAppService();
       await transferManager.initialize(
         appService as never,
@@ -270,13 +271,9 @@ describe('TransferManager', () => {
       );
 
       const id = transferManager.queueUpload(makeBook());
-      expect(id).toBeTruthy();
-      expect(typeof id).toBe('string');
-
-      const transfer = useTransferStore.getState().transfers[id!];
-      expect(transfer).toBeDefined();
-      expect(transfer!.type).toBe('upload');
-      expect(transfer!.bookHash).toBe('hash1');
+      expect(id).toBeNull();
+      expect(useTransferStore.getState().transfers).toEqual({});
+      expect(appService['uploadBook']).not.toHaveBeenCalled();
     });
 
     test('returns existing id if already queued', async () => {
@@ -302,7 +299,7 @@ describe('TransferManager', () => {
         translationFn,
       );
 
-      const id = transferManager.queueUpload(makeBook(), 1);
+      const id = transferManager.queueDownload(makeBook(), 1);
       const transfer = useTransferStore.getState().transfers[id!];
       expect(transfer!.priority).toBe(1);
     });
@@ -403,7 +400,7 @@ describe('TransferManager', () => {
       expect(result).toEqual([]);
     });
 
-    test('queues multiple uploads', async () => {
+    test('rejects the entire upstream upload batch', async () => {
       const book1 = makeBook({ hash: 'h1', title: 'B1' });
       const book2 = makeBook({ hash: 'h2', title: 'B2' });
       const appService = makeAppService();
@@ -415,10 +412,8 @@ describe('TransferManager', () => {
       );
 
       const ids = transferManager.queueBatchUploads([book1, book2]);
-      expect(ids).toHaveLength(2);
-      ids.forEach((id) => {
-        expect(useTransferStore.getState().transfers[id]).toBeDefined();
-      });
+      expect(ids).toEqual([]);
+      expect(useTransferStore.getState().transfers).toEqual({});
     });
   });
 
@@ -433,7 +428,7 @@ describe('TransferManager', () => {
         translationFn,
       );
 
-      const id = transferManager.queueUpload(makeBook())!;
+      const id = transferManager.queueDownload(makeBook())!;
       transferManager.cancelTransfer(id);
 
       const transfer = useTransferStore.getState().transfers[id];
@@ -449,7 +444,7 @@ describe('TransferManager', () => {
         translationFn,
       );
 
-      const id = transferManager.queueUpload(makeBook())!;
+      const id = transferManager.queueDownload(makeBook())!;
 
       // Manually inject an abort controller to simulate active transfer
       const abortController = new AbortController();
@@ -471,7 +466,7 @@ describe('TransferManager', () => {
         translationFn,
       );
 
-      const id = transferManager.queueUpload(makeBook())!;
+      const id = transferManager.queueDownload(makeBook())!;
       transferManager.cancelTransfer(id);
 
       const stored = localStorage.getItem('readest_transfer_queue');
@@ -492,7 +487,7 @@ describe('TransferManager', () => {
         translationFn,
       );
 
-      const id = transferManager.queueUpload(makeBook())!;
+      const id = transferManager.queueDownload(makeBook())!;
       useTransferStore.getState().setTransferStatus(id, 'failed', 'Network error');
 
       transferManager.retryTransfer(id);
@@ -516,7 +511,7 @@ describe('TransferManager', () => {
         translationFn,
       );
 
-      const id1 = transferManager.queueUpload(book1)!;
+      const id1 = transferManager.queueDownload(book1)!;
       const id2 = transferManager.queueDownload(book2)!;
       useTransferStore.getState().setTransferStatus(id1, 'failed', 'err1');
       useTransferStore.getState().setTransferStatus(id2, 'failed', 'err2');
@@ -684,20 +679,14 @@ describe('TransferManager', () => {
         );
       };
 
-      test('counts an uploaded book file under Readest Cloud', async () => {
+      test('a blocked upload cannot create a false Readest Cloud success', async () => {
         const book = makeBook({ hash: 'h1', title: 'Dune' });
         await setup(makeAppService(), book);
 
         transferManager.queueUpload(book);
         await vi.advanceTimersByTimeAsync(500);
 
-        expect(readFlowState().entries[0]).toMatchObject({
-          connector: 'readest-cloud',
-          direction: 'push',
-          kind: 'books',
-          count: 1,
-          bookTitle: 'Dune',
-        });
+        expect(readFlowState().entries).toEqual([]);
       });
 
       test('leaves a file backend download to the backend that served it', async () => {
@@ -714,17 +703,18 @@ describe('TransferManager', () => {
       test('records a transfer only after its last retry fails', async () => {
         const book = makeBook({ hash: 'h1', title: 'Dune' });
         const appService = makeAppService();
-        appService['uploadBook'] = vi
-          .fn()
-          .mockRejectedValue(new Error('Insufficient storage quota'));
+        vi.mocked(runFileBookDownload).mockRejectedValue(new Error('network boom'));
         await setup(appService, book);
-
-        transferManager.queueUpload(book);
-        await vi.advanceTimersByTimeAsync(500);
-
+        transferManager.queueDownload(book);
+        await vi.advanceTimersByTimeAsync(10);
+        expect(readFlowState().entries).toEqual([]);
+        await vi.advanceTimersByTimeAsync(60000);
+        expect(runFileBookDownload).toHaveBeenCalledTimes(4);
+        expect(readFlowState().entries).toHaveLength(1);
         expect(readFlowState().entries[0]).toMatchObject({
-          direction: 'push',
-          error: 'Insufficient storage quota',
+          connector: 'webdav',
+          direction: 'pull',
+          error: 'network boom',
         });
       });
 
@@ -762,7 +752,7 @@ describe('TransferManager', () => {
       });
     });
 
-    test('successful upload calls appService.uploadBook and updates book', async () => {
+    test('blocked uploads cannot mark a book as uploaded', async () => {
       const book = makeBook({ hash: 'h1', title: 'Test Upload' });
       const appService = makeAppService();
       const updateBook = vi.fn().mockResolvedValue(undefined);
@@ -776,17 +766,14 @@ describe('TransferManager', () => {
 
       const id = transferManager.queueUpload(book)!;
 
-      // Let the async queue processing run
       await vi.advanceTimersByTimeAsync(500);
-
-      expect(appService['uploadBook']).toHaveBeenCalled();
-      expect(updateBook).toHaveBeenCalled();
-
-      const transfer = useTransferStore.getState().transfers[id];
-      expect(transfer!.status).toBe('completed');
+      expect(id).toBeNull();
+      expect(appService['uploadBook']).not.toHaveBeenCalled();
+      expect(updateBook).not.toHaveBeenCalled();
+      expect(book.uploadedAt).toBeFalsy();
     });
 
-    test('successful download calls appService.downloadBook and updates book', async () => {
+    test('successful WebDAV download updates book without a cloud fallback', async () => {
       const book = makeBook({ hash: 'h1', title: 'Test Download' });
       const appService = makeAppService();
       const updateBook = vi.fn().mockResolvedValue(undefined);
@@ -802,7 +789,8 @@ describe('TransferManager', () => {
 
       await vi.advanceTimersByTimeAsync(500);
 
-      expect(appService['downloadBook']).toHaveBeenCalled();
+      expect(runFileBookDownload).toHaveBeenCalledOnce();
+      expect(appService['downloadBook']).not.toHaveBeenCalled();
       expect(updateBook).toHaveBeenCalled();
 
       const transfer = useTransferStore.getState().transfers[id];
@@ -815,7 +803,7 @@ describe('TransferManager', () => {
       's3',
       'onedrive',
       'icloud',
-    ] as const)('downloads queued books through %s without calling Readest Cloud', async (provider) => {
+    ] as const)('checks routing for %s without calling Readest Cloud', async (provider) => {
       const book = makeBook({ uploadedAt: 1000 });
       const appService = makeAppService();
       const updateBook = vi.fn();
@@ -824,6 +812,7 @@ describe('TransferManager', () => {
         settings: {
           ...useSettingsStore.getState().settings,
           readestCloud: { enabled: false },
+          webdav: { enabled: false },
           [provider]: { enabled: true },
         } as SystemSettings,
       });
@@ -837,6 +826,13 @@ describe('TransferManager', () => {
       const id = transferManager.queueDownload(book, 10, true)!;
       await vi.advanceTimersByTimeAsync(500);
 
+      if (provider !== 'webdav') {
+        expect(runFileBookDownload).not.toHaveBeenCalled();
+        expect(appService['downloadBook']).not.toHaveBeenCalled();
+        expect(updateBook).not.toHaveBeenCalled();
+        expect(book.downloadedAt).toBeFalsy();
+        return;
+      }
       expect(runFileBookDownload).toHaveBeenCalledWith(
         expect.objectContaining({ getAppService: expect.any(Function) }),
         book,
@@ -852,7 +848,7 @@ describe('TransferManager', () => {
     test.each([
       true,
       false,
-    ])('falls back to Readest Cloud only when enabled (%s) after a file-provider miss', async (readestEnabled) => {
+    ])('never falls back to Readest Cloud (%s) after a WebDAV miss', async (readestEnabled) => {
       const book = makeBook({ uploadedAt: 1000 });
       const appService = makeAppService();
       const updateBook = vi.fn();
@@ -861,7 +857,7 @@ describe('TransferManager', () => {
         settings: {
           version: 1,
           readestCloud: { enabled: readestEnabled },
-          s3: { enabled: true },
+          webdav: { enabled: true },
         } as SystemSettings,
       });
       vi.mocked(runFileBookDownload).mockResolvedValue(false);
@@ -876,16 +872,11 @@ describe('TransferManager', () => {
       await vi.advanceTimersByTimeAsync(500);
 
       expect(runFileBookDownload).toHaveBeenCalled();
-      expect(appService['downloadBook']).toHaveBeenCalledTimes(readestEnabled ? 1 : 0);
-      expect(updateBook).toHaveBeenCalledTimes(readestEnabled ? 1 : 0);
-      expect(!!book.downloadedAt).toBe(readestEnabled);
-      const transfer = useTransferStore.getState().transfers[id]!;
-      if (readestEnabled) {
-        expect(transfer.status).toBe('completed');
-      } else {
-        expect(transfer.status).not.toBe('completed');
-        expect(transfer.retryCount).toBeGreaterThan(0);
-      }
+      expect(appService['downloadBook']).not.toHaveBeenCalled();
+      expect(updateBook).not.toHaveBeenCalled();
+      expect(book.downloadedAt).toBeFalsy();
+      expect(useTransferStore.getState().transfers[id]!.status).not.toBe('completed');
+      expect(useTransferStore.getState().transfers[id]!.retryCount).toBeGreaterThan(0);
     });
 
     test('provider-owned file activity persists without occupying queue slots or being retried', async () => {
@@ -939,7 +930,7 @@ describe('TransferManager', () => {
         translationFn,
       );
 
-      transferManager.queueUpload(book);
+      transferManager.queueDownload(book);
       await vi.advanceTimersByTimeAsync(500);
 
       expect(eventDispatcher.dispatch).toHaveBeenCalledWith(
@@ -973,7 +964,7 @@ describe('TransferManager', () => {
     test('failed transfer with retries schedules retry', async () => {
       const book = makeBook({ hash: 'h1', title: 'Retry Book' });
       const appService = makeAppService();
-      (appService['uploadBook'] as Mock).mockRejectedValue(new Error('Network fail'));
+      vi.mocked(runFileBookDownload).mockRejectedValue(new Error('Network fail'));
 
       await transferManager.initialize(
         appService as never,
@@ -982,7 +973,7 @@ describe('TransferManager', () => {
         translationFn,
       );
 
-      const id = transferManager.queueUpload(book)!;
+      const id = transferManager.queueDownload(book)!;
       await vi.advanceTimersByTimeAsync(500);
 
       // After first failure, retryCount should be incremented and status back to pending
@@ -1002,12 +993,12 @@ describe('TransferManager', () => {
       );
 
       transferManager.pauseQueue();
-      transferManager.queueUpload(book);
+      transferManager.queueDownload(book);
 
       await vi.advanceTimersByTimeAsync(500);
 
       // The upload should not have been called because queue is paused
-      expect(appService['uploadBook']).not.toHaveBeenCalled();
+      expect(runFileBookDownload).not.toHaveBeenCalled();
     });
 
     test('book not found in library dispatches error', async () => {
@@ -1021,7 +1012,7 @@ describe('TransferManager', () => {
         translationFn,
       );
 
-      transferManager.queueUpload(book);
+      transferManager.queueDownload(book);
       await vi.advanceTimersByTimeAsync(10000);
 
       // After all retries exhausted, error toast should be dispatched
@@ -1043,7 +1034,7 @@ describe('TransferManager', () => {
         translationFn,
       );
 
-      transferManager.queueUpload(makeBook());
+      transferManager.queueDownload(makeBook());
 
       const stored = localStorage.getItem('readest_transfer_queue');
       expect(stored).toBeTruthy();
@@ -1306,13 +1297,13 @@ describe('TransferManager', () => {
       expect(toastsOfType('error')).toHaveLength(0);
     });
 
-    test('a failing foreground book upload still toasts', async () => {
+    test('a failing foreground WebDAV download still toasts', async () => {
       const book = makeBook({ hash: 'h1', title: 'Loud Book' });
       const appService = makeReplicaAppService();
-      (appService['uploadBook'] as Mock).mockRejectedValue(new Error('Network fail'));
+      vi.mocked(runFileBookDownload).mockRejectedValue(new Error('Network fail'));
       await transferManager.initialize(appService as never, () => [book], vi.fn(), translationFn);
 
-      transferManager.queueUpload(book);
+      transferManager.queueDownload(book);
       await vi.advanceTimersByTimeAsync(60000);
 
       expect(toastsOfType('error').length).toBeGreaterThan(0);

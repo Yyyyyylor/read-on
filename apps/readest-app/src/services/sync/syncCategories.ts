@@ -110,19 +110,26 @@ export const isSyncCategoryLocked = (category: SyncCategory): boolean => {
 };
 
 /**
- * Categories gated on the Readest Cloud switch (#4380). Providers are
- * independently selectable (#5062): these categories ride the native channels
- * whenever Readest Cloud is switched on, and any enabled file backend mirrors
- * them in parallel (library.json + config.json, and fonts.json for custom fonts,
- * #7793). Only an unchecked Readest Cloud gates the native rows off. The other
- * account-level categories (settings, stats, dictionaries, textures, OPDS
- * catalogs) have no file-based counterpart and always stay native.
+ * Categories that run over Readest Cloud and are therefore gated on
+ * `isReadestCloudEnabled`. Every sync category except `book_data` (which is
+ * shared with file-sync backends such as WebDAV in `bookData/destinationsFor`)
+ * is gated off whenever Readest Cloud is disabled.
  */
 const PROVIDER_GATED_CATEGORIES: ReadonlySet<SyncCategory> = new Set([
   'book',
   'progress',
   'note',
+  'dictionary',
   'font',
+  'texture',
+  'opds_catalog',
+  'abs_server',
+  'custom_translator',
+  'custom_tts',
+  'settings',
+  'stats',
+  'vocabulary',
+  'credentials',
 ] as SyncCategory[]);
 
 export const isSyncCategoryEnabled = (id: string): boolean => {
@@ -154,4 +161,4 @@ export const isSyncCategoryEnabled = (id: string): boolean => {
  * and the passphrase prompt never fires. The Sync passphrase UI is
  * hidden in this state.
  */
-export const isCredentialsSyncEnabled = (): boolean => isCategoryRawEnabled('credentials');
+export const isCredentialsSyncEnabled = (): boolean => isSyncCategoryEnabled('credentials');

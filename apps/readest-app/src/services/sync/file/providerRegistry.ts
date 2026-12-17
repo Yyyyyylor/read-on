@@ -1,31 +1,19 @@
-/**
- * Registry that maps a backend kind to a concrete {@link FileSyncProvider}, so
- * the reader hook and the Sync-now form stay backend-agnostic: they ask which
- * backends are enabled and build each one by kind, never naming WebDAV or Drive
- * directly.
- *
- * The settings view here is intentionally narrow — just the `enabled` flags plus
- * the WebDAV transport config — so this PR can land the seam without depending on
- * the full Google Drive settings shape and Integrations UI (which arrive with the
- * settings-UI phase). Drive builds itself from the env-baked client id + the
- * keychain token, so it needs no settings to construct.
- */
+// Legacy kinds are accepted as input for restored settings but never instantiated.
+import { createSFTPProvider, openNativeSFTP } from '../providers/sftp/SFTPProvider';
 import type { FileSyncProvider } from './provider';
 import { withTransferLog } from './transferLog';
 import { buildBasePath, SYNC_LIBRARY_FILE } from './layout';
 import type { S3Settings, WebDAVSettings } from '@/types/settings';
+import { isSupportedFileSyncBackend } from '@/services/sync/cloudSyncProvider';
 import { createWebDAVProvider } from '@/services/sync/providers/webdav/WebDAVProvider';
 import { checkConnection as checkWebDAVConnection } from '@/services/sync/providers/webdav/client';
-import { buildGoogleDriveProvider } from '@/services/sync/providers/gdrive/buildGoogleDriveProvider';
-import { buildOneDriveProvider } from '@/services/sync/providers/onedrive/buildOneDriveProvider';
-import { buildICloudProvider } from '@/services/sync/providers/icloud/buildICloudProvider';
-import { createS3Provider } from '@/services/sync/providers/s3/S3Provider';
 
-export type FileSyncBackendKind = 'webdav' | 'gdrive' | 's3' | 'onedrive' | 'icloud';
+export type FileSyncBackendKind = 'sftp' | 'webdav' | 'gdrive' | 's3' | 'onedrive' | 'icloud';
 
 /** Minimal settings the registry reads to pick + build backends. */
 export interface FileSyncBackendsSettings {
   webdav?: WebDAVSettings;
+  sftp?: { enabled: boolean };
   googleDrive?: { enabled?: boolean };
   s3?: S3Settings;
   onedrive?: { enabled?: boolean };
@@ -61,13 +49,7 @@ const providerCacheKey = (
     const w = settings.webdav;
     return `webdav:${w?.enabled}:${w?.serverUrl}:${w?.username}:${w?.password}:${w?.rootPath}`;
   }
-  if (kind === 's3') {
-    const c = settings.s3;
-    return `s3:${c?.enabled}:${c?.endpoint}:${c?.region}:${c?.bucket}:${c?.accessKeyId}:${c?.secretAccessKey}`;
-  }
-  if (kind === 'onedrive') return 'onedrive';
-  if (kind === 'icloud') return 'icloud';
-  return 'gdrive';
+  return kind;
 };
 
 export const resetFileSyncProviderCache = (): void => {
@@ -116,23 +98,21 @@ const getFileSyncProvider = async (
   kind: FileSyncBackendKind,
   settings: FileSyncBackendsSettings,
 ): Promise<{ key: string; provider: FileSyncProvider; logged: FileSyncProvider } | null> => {
+  if (!isSupportedFileSyncBackend(kind)) return null;
+  // Native must check the active library, pins and key revocation on each
+  // session. Never reuse one through the global WebDAV provider cache.
+  if (kind === 'sftp') {
+    if (!settings.sftp?.enabled || settings.webdav?.enabled) return null;
+    const session = await openNativeSFTP();
+    if (!session) return null;
+    const provider = createSFTPProvider(session);
+    return { key: kind, provider, logged: withTransferLog(provider, kind) };
+  }
   const key = providerCacheKey(kind, settings);
   const cached = providerCache.get(kind);
   if (cached?.key === key) return cached;
   const provider =
-    kind === 'webdav'
-      ? settings.webdav
-        ? createWebDAVProvider(settings.webdav)
-        : null
-      : kind === 's3'
-        ? settings.s3
-          ? createS3Provider(settings.s3)
-          : null
-        : kind === 'onedrive'
-          ? await buildOneDriveProvider()
-          : kind === 'icloud'
-            ? await buildICloudProvider()
-            : await buildGoogleDriveProvider();
+    kind === 'webdav' && settings.webdav ? createWebDAVProvider(settings.webdav) : null;
   if (!provider) return null;
   const entry = { key, provider, logged: withTransferLog(provider, kind) };
   providerCache.set(kind, entry);

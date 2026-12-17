@@ -17,6 +17,9 @@ import {
 
 const LAST_CHECK_KEY = 'lastAppUpdateCheck';
 
+const isUpstreamAppUpdateDisabledOS = (osTypeVal?: string) =>
+  osTypeVal === 'windows' || osTypeVal === 'android';
+
 const showUpdateWindow = (latestVersion: string, scrollBarStyle: ScrollBarStyle) => {
   const win = new WebviewWindow('updater', {
     url: `/updater?latestVersion=${latestVersion}`,
@@ -149,6 +152,11 @@ export const checkForAppUpdates = async (
   isAutoCheck = true,
   updateChannel: 'stable' | 'nightly' = 'stable',
 ): Promise<boolean> => {
+  const OS_TYPE = osType();
+  if (isUpstreamAppUpdateDisabledOS(OS_TYPE)) {
+    return false;
+  }
+
   const lastCheck = localStorage.getItem(LAST_CHECK_KEY);
   const now = Date.now();
   if (isAutoCheck && lastCheck && now - parseInt(lastCheck, 10) < CHECK_UPDATE_INTERVAL_SEC * 1000)
@@ -156,7 +164,6 @@ export const checkForAppUpdates = async (
   localStorage.setItem(LAST_CHECK_KEY, now.toString());
 
   console.log('Checking for updates', { updateChannel });
-  const OS_TYPE = osType();
 
   try {
     if (updateChannel === 'nightly') {
@@ -179,25 +186,10 @@ export const checkForAppUpdates = async (
       const update = await check();
       if (update) {
         // Enum ScrollBarStyle is exported as type by tauri, so it cannot be used directly.
-        const scrollBarStyle = (OS_TYPE === 'windows'
-          ? 'fluentOverlay'
-          : 'default') as unknown as ScrollBarStyle;
+        const scrollBarStyle = 'default' as ScrollBarStyle;
         showUpdateWindow(update.version, scrollBarStyle);
       }
       return !!update;
-    } else if (OS_TYPE === 'android') {
-      try {
-        const response = await fetch(READEST_UPDATER_FILE, { connectTimeout: 5000 });
-        const data = await response.json();
-        const isNewer = semver.gt(data.version, getAppVersion());
-        if (isNewer && getAndroidPlatformKey(osArch()) in data.platforms) {
-          setUpdaterWindowVisible(true, data.version!, getAppVersion());
-        }
-        return isNewer;
-      } catch (err) {
-        console.warn('Failed to fetch Android update info', err);
-        throw new Error('Failed to fetch Android update info');
-      }
     }
 
     return false;
@@ -224,6 +216,9 @@ export const getLastShownReleaseNotesVersion = () => {
 };
 
 export const checkAppReleaseNotes = async (isAutoCheck = true) => {
+  if (isTauriAppPlatform() && isUpstreamAppUpdateDisabledOS(osType())) {
+    return false;
+  }
   const currentVersion = getAppVersion();
   const lastShownVersion = getLastShownReleaseNotesVersion();
   if ((lastShownVersion && semver.gt(currentVersion, lastShownVersion)) || !isAutoCheck) {

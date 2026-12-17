@@ -1,9 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import * as webdav from '@/services/sync/providers/webdav/client';
-import { buildGoogleDriveProvider } from '@/services/sync/providers/gdrive/buildGoogleDriveProvider';
-import { buildOneDriveProvider } from '@/services/sync/providers/onedrive/buildOneDriveProvider';
-import { createS3Provider } from '@/services/sync/providers/s3/S3Provider';
 
 /**
  * Tauri's http plugin keeps each response, and the connection under it, until
@@ -113,49 +110,5 @@ test('WebDAV reads still get their bodies', async () => {
   });
   const entries = await webdav.listDirectory(dav, '/dir');
   expect(entries.map((e) => e.name)).toEqual(['a.epub']);
-  expect(open.size).toBe(0);
-});
-
-test('Google Drive releases a retried 503 and a 404', async () => {
-  let busy = true;
-  route = (_method, url) => {
-    if (url.includes('alt=media')) return { status: 404, body: '{"error":{"code":404}}' };
-    if (busy) {
-      busy = false;
-      return { status: 503, body: 'busy', headers: { 'Retry-After': '0' } };
-    }
-    return { status: 200, body: '{"files":[{"id":"f1"}]}' };
-  };
-  const drive = await buildGoogleDriveProvider();
-  await expect(drive!.readText('/Readest/a.json')).resolves.toBeNull();
-  expect(busy).toBe(false);
-  expect(open.size).toBe(0);
-});
-
-test('OneDrive releases a PUT reply and a 404', async () => {
-  route = (method) =>
-    method === 'PUT'
-      ? { status: 201, body: '{"id":"i1","name":"a.json"}' }
-      : { status: 404, body: '{"error":{"code":"itemNotFound"}}' };
-  const onedrive = await buildOneDriveProvider();
-  await onedrive!.writeText('/Readest/a.json', '{}');
-  await expect(onedrive!.readText('/Readest/b.json')).resolves.toBeNull();
-  expect(open.size).toBe(0);
-});
-
-test('S3 releases a 404 error body, and keeps response headers', async () => {
-  route = (method) =>
-    method === 'PUT' ? { status: 200 } : { status: 404, body: '<Error>NoSuchKey</Error>' };
-  const s3 = createS3Provider({
-    endpoint: 'https://s3.example.com',
-    bucket: 'readest',
-    accessKeyId: 'AKID',
-    secretAccessKey: 'SECRET',
-  });
-  await s3.writeText('/Readest/a.json', '{}');
-  await expect(s3.head('/Readest/b.json')).resolves.toBeNull();
-  await expect(s3.readText('/Readest/b.json')).resolves.toBeNull();
-  route = () => ({ status: 200, headers: { 'content-length': '7', etag: '"e1"' } });
-  await expect(s3.head('/Readest/a.json')).resolves.toEqual({ size: 7, etag: 'e1' });
   expect(open.size).toBe(0);
 });

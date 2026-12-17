@@ -1,5 +1,6 @@
 import { CLOUD_BOOKS_SUBDIR } from '@/services/constants';
 import { deleteFile as deleteCloudFile, downloadFile, listAllFiles } from '@/libs/storage';
+import { isReadestCloudEnabled } from '@/services/sync/cloudSyncProvider';
 import type { AppService } from '@/types/system';
 import { isBookDataFileKey } from '@/utils/bookDataKey';
 import type { BookDataDestination } from './types';
@@ -25,6 +26,7 @@ export const createReadestCloudDestination = (appService: AppService): BookDataD
     // file-sync backend holds (#5084). Throws on a failed listing, so push
     // skips Readest Cloud instead of uploading everything again.
     async list(bookHash, kind) {
+      if (!isReadestCloudEnabled()) return null;
       const folder = `/${bookHash}/${kind}/`;
       const files = await listAllFiles({ bookHash });
       let hasBook = false;
@@ -52,6 +54,7 @@ export const createReadestCloudDestination = (appService: AppService): BookDataD
       return hasBook ? names : null;
     },
     async read(bookHash, kind, name) {
+      if (!isReadestCloudEnabled()) return null;
       const lfp = `${INBOX_DIR}/${name}`;
       try {
         await appService.createDir(INBOX_DIR, 'Cache', true);
@@ -65,6 +68,7 @@ export const createReadestCloudDestination = (appService: AppService): BookDataD
       }
     },
     async write(bookHash, kind, name, body) {
+      if (!isReadestCloudEnabled()) return;
       const lfp = `${OUTBOX_DIR}/${outboxPrefixOf(bookHash, kind)}${name}`;
       const cfp = cloudPathOf(bookHash, kind, name);
       await appService.writeFile(lfp, 'Cache', body);

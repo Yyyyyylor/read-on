@@ -4,7 +4,11 @@ import type {
   CloudSyncProviderKind,
   ForgettableConnection,
 } from '@/services/sync/cloudSyncProvider';
-import { settingsKeyForBackend, withConnectionForgotten } from '@/services/sync/cloudSyncProvider';
+import {
+  isSupportedFileSyncBackend,
+  settingsKeyForBackend,
+  withConnectionForgotten,
+} from '@/services/sync/cloudSyncProvider';
 import { publishConnectionForget } from '@/services/sync/replicaSettingsSync';
 import { useSettingsStore } from '@/store/settingsStore';
 import { broadcastGlobalSettings } from '@/utils/settingsSync';
@@ -22,13 +26,13 @@ import { broadcastGlobalSettings } from '@/utils/settingsSync';
  */
 export const withReadestCloudChoice = (
   settings: SystemSettings,
-  enabled: boolean | undefined,
+  _enabled: boolean | undefined,
 ): SystemSettings => ({
   ...settings,
   readestCloud: {
     ...settings.readestCloud,
-    enabled,
-    disabledAt: enabled === false ? Date.now() : undefined,
+    enabled: false,
+    disabledAt: settings.readestCloud?.disabledAt ?? Date.now(),
   },
 });
 
@@ -59,8 +63,17 @@ export const withCloudProviderEnabled = (
   enabled: boolean,
 ): SystemSettings => {
   if (kind === 'readest') {
-    return withReadestCloudChoice(settings, enabled);
+    return withReadestCloudChoice(settings, false);
   }
+  if (enabled && !isSupportedFileSyncBackend(kind)) {
+    return settings;
+  }
+  if (
+    enabled &&
+    ((kind === 'sftp' && settings.webdav?.enabled) ||
+      (kind === 'webdav' && isSupportedFileSyncBackend('sftp') && settings.sftp?.enabled))
+  )
+    return settings;
   const key = settingsKeyForBackend(kind);
   const slice = settings[key];
   const activating = enabled && !slice?.enabled;

@@ -318,12 +318,13 @@ export const nodeFileSystem: FileSystem = {
     return items;
   },
 
-  async exists(filePath: string, base: BaseDir): Promise<boolean> {
+  async exists(filePath: string, base: BaseDir, strict = false): Promise<boolean> {
     const fullPath = await toAbsolute(this.resolvePath(filePath, base));
     try {
       await fsp.access(fullPath);
       return true;
-    } catch {
+    } catch (error) {
+      if (strict && (error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error;
       return false;
     }
   },

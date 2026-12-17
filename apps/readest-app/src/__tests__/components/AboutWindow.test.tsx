@@ -16,12 +16,18 @@ const {
   mockIsTauriAppPlatform,
   mockInvoke,
   mockCheckForAppUpdates,
+  mockAppService,
 } = vi.hoisted(() => ({
   mockWriteTextToClipboard: vi.fn(async () => true),
   mockDispatch: vi.fn(),
   mockIsTauriAppPlatform: vi.fn(() => false),
   mockInvoke: vi.fn(),
   mockCheckForAppUpdates: vi.fn(),
+  mockAppService: {
+    hasUpdater: true,
+    isWindowsApp: false,
+    isAndroidApp: false,
+  },
 }));
 
 vi.mock('@/hooks/useTranslation', () => ({
@@ -30,7 +36,7 @@ vi.mock('@/hooks/useTranslation', () => ({
 }));
 
 vi.mock('@/context/EnvContext', () => ({
-  useEnv: () => ({ appService: { hasUpdater: true } }),
+  useEnv: () => ({ appService: mockAppService }),
 }));
 
 vi.mock('@/store/settingsStore', () => ({
@@ -110,6 +116,11 @@ describe('AboutWindow version label', () => {
     mockDispatch.mockClear();
     mockIsTauriAppPlatform.mockReturnValue(false);
     mockInvoke.mockReset();
+    Object.assign(mockAppService, {
+      hasUpdater: true,
+      isWindowsApp: false,
+      isAndroidApp: false,
+    });
   });
 
   afterEach(() => {
@@ -122,7 +133,7 @@ describe('AboutWindow version label', () => {
     fireEvent.click(label);
 
     await waitFor(() => expect(mockWriteTextToClipboard).toHaveBeenCalledTimes(1));
-    expect(mockWriteTextToClipboard).toHaveBeenCalledWith('Readest 0.11.20 (Chrome 148)');
+    expect(mockWriteTextToClipboard).toHaveBeenCalledWith('Read On 0.11.20 (Chrome 148)');
   });
 
   it('upgrades the label with the native webview version when available', async () => {
@@ -135,7 +146,7 @@ describe('AboutWindow version label', () => {
 
     await waitFor(() => expect(mockWriteTextToClipboard).toHaveBeenCalledTimes(1));
     expect(mockWriteTextToClipboard).toHaveBeenCalledWith(
-      'Readest 0.11.20 (WebView2 152.0.4191.66)',
+      'Read On 0.11.20 (WebView2 152.0.4191.66)',
     );
   });
 
@@ -148,7 +159,7 @@ describe('AboutWindow version label', () => {
     fireEvent.click(label);
 
     await waitFor(() => expect(mockWriteTextToClipboard).toHaveBeenCalledTimes(1));
-    expect(mockWriteTextToClipboard).toHaveBeenCalledWith('Readest 0.11.20 (Chrome 148)');
+    expect(mockWriteTextToClipboard).toHaveBeenCalledWith('Read On 0.11.20 (Chrome 148)');
   });
 
   it('shows a toast confirming the copy', async () => {
@@ -187,6 +198,11 @@ describe('AboutWindow check update error auto-revert', () => {
   beforeEach(() => {
     mockCheckForAppUpdates.mockReset();
     mockCheckForAppUpdates.mockResolvedValue(false);
+    Object.assign(mockAppService, {
+      hasUpdater: true,
+      isWindowsApp: false,
+      isAndroidApp: false,
+    });
   });
 
   afterEach(() => {
@@ -264,5 +280,39 @@ describe('AboutWindow check update error auto-revert', () => {
     });
     expect(screen.queryByText('Error checking for updates')).toBeNull();
     expect(screen.getByRole('button', { name: 'Check Update' })).toBeTruthy();
+  });
+});
+
+describe('AboutWindow manual update entry on Windows and Android', () => {
+  beforeEach(() => {
+    mockIsTauriAppPlatform.mockReturnValue(true);
+    mockInvoke.mockReset();
+    mockInvoke.mockResolvedValue(null);
+    Object.assign(mockAppService, {
+      hasUpdater: false,
+      isWindowsApp: false,
+      isAndroidApp: false,
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('hides Check Update on Windows while keeping native WebView2 version info', async () => {
+    mockAppService.isWindowsApp = true;
+    mockInvoke.mockResolvedValue({ engine: 'WebView2', version: '152.0.4191.66' });
+    await openDialog();
+
+    expect(await screen.findByText(/WebView2 152\.0\.4191\.66/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Check Update' })).toBeNull();
+  });
+
+  it('hides Check Update on Android even if hasUpdater were true', async () => {
+    mockAppService.isAndroidApp = true;
+    mockAppService.hasUpdater = true;
+    await openDialog();
+
+    expect(screen.queryByRole('button', { name: 'Check Update' })).toBeNull();
   });
 });

@@ -242,7 +242,7 @@ describe('BackupWindow restored UI language', () => {
     expect(reload).toHaveBeenCalledOnce();
   });
 
-  it('pushes the restored settings to the cloud before that reload', async () => {
+  it('reloads locally without publishing restored settings', async () => {
     const order: string[] = [];
     mocks.flushSettingsPublish.mockImplementationOnce(async () => {
       await new Promise((resolve) => setTimeout(resolve, 10));
@@ -253,7 +253,7 @@ describe('BackupWindow restored UI language', () => {
     });
     await restoreUILanguage('en', 'ar');
     await vi.waitFor(() => expect(order).toContain('reload'));
-    expect(order).toEqual(['pushed', 'reload']);
+    expect(order).toEqual(['reload']);
   });
 });
 

@@ -51,7 +51,7 @@ describe('address inputs', () => {
         .filter(isAddress)
         .map((input) => ({ file, input })),
     );
-    expect(inputs.length).toBeGreaterThan(15);
+    expect(inputs.some(({ file }) => file.endsWith('SelectionAI.tsx'))).toBe(true);
     const wrong = inputs.filter(
       ({ input }) => !input.includes("dir='ltr'") || !input.includes('rtl:text-right'),
     );

@@ -555,26 +555,6 @@ export function useTextTranslation(
     scheduleTranslationInRange,
   ]);
 
-  const handlePlaybackPosition = useEffectEvent((event: CustomEvent) => {
-    const detail = event.detail as { bookKey: string; playbackRange?: Range };
-    if (
-      detail.bookKey === bookKey &&
-      enabled.current &&
-      getViewSettings(bookKey)?.ttsReadAloudText !== 'source' &&
-      detail.playbackRange
-    ) {
-      // Audio can run ahead of layout when page following is unavailable.
-      scheduleTranslationInRange(detail.playbackRange);
-    }
-  });
-
-  useEffect(() => {
-    if (!view || !('renderer' in view)) return;
-    const onPosition = (event: CustomEvent) => handlePlaybackPosition(event);
-    eventDispatcher.on('tts-position', onPosition);
-    return () => eventDispatcher.off('tts-position', onPosition);
-  }, [view]);
-
   useEffect(() => {
     if (enabled.current && progress) {
       const { range } = progress;

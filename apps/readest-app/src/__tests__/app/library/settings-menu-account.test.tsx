@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import SettingsMenu from '@/app/library/components/SettingsMenu';
 
@@ -119,41 +119,33 @@ afterEach(() => {
   mocks.aiCredits = null;
 });
 
-it('opens each Account menu entry on the account page', () => {
+it('hides account actions even with a cached profile', () => {
   render(<SettingsMenu onPullLibrary={vi.fn()} setIsDropdownOpen={mocks.setIsDropdownOpen} />);
 
-  expect(screen.getByText('Logged in')).toBeTruthy();
-  expect(screen.getByText('Account')).toBeTruthy();
-  expect(screen.getByText('Sync Settings')).toBeTruthy();
-  expect(screen.queryByText('Shared Links')).toBeNull();
-  expect(
-    screen.getAllByText(/^(Account|Sign Out|Sync Settings)$/).map((el) => el.textContent),
-  ).toEqual(['Account', 'Sign Out', 'Sync Settings']);
-
-  // The Storage and Translation quota rows open the account page.
-  fireEvent.click(screen.getByText('Storage,Translation'));
-  expect(mocks.navigateToProfile).toHaveBeenLastCalledWith(mocks.router);
-  mocks.navigateToProfile.mockClear();
-
-  fireEvent.click(screen.getByText('Account'));
-  expect(mocks.navigateToProfile).toHaveBeenLastCalledWith(mocks.router);
-
-  fireEvent.click(screen.getByText('Sync Settings'));
-  expect(mocks.navigateToProfile).toHaveBeenLastCalledWith(mocks.router, 'sync');
-
-  fireEvent.click(screen.getByText('Sign Out'));
-  expect(mocks.handleLogout).toHaveBeenCalledTimes(1);
+  for (const name of [
+    'Logged in',
+    'Account',
+    'Sync Settings',
+    'Shared Links',
+    'Sign Out',
+    'Storage,Translation',
+  ]) {
+    expect(screen.queryByText(name)).toBeNull();
+  }
+  expect(screen.getByText('Advanced Settings')).toBeTruthy();
+  expect(mocks.navigateToProfile).not.toHaveBeenCalled();
+  expect(mocks.handleLogout).not.toHaveBeenCalled();
 });
 
-it("adds this week's AI credits after Storage and Translation, opening the account page", () => {
+it('hides cached credit and quota rows', () => {
   mocks.aiCredits = { name: 'AI Credits', tooltip: '', used: 3.3, total: 10, unit: '' };
   render(<SettingsMenu onPullLibrary={vi.fn()} setIsDropdownOpen={mocks.setIsDropdownOpen} />);
 
-  fireEvent.click(screen.getByText('Storage,Translation,AI Credits'));
-  expect(mocks.navigateToProfile).toHaveBeenLastCalledWith(mocks.router);
+  expect(screen.queryByText(/AI Credits|Storage,Translation/)).toBeNull();
+  expect(mocks.navigateToProfile).not.toHaveBeenCalled();
 });
 
-it('drops Data Sync from Advanced Settings, now Sync Settings under Account', () => {
+it('drops Data Sync from Advanced Settings', () => {
   render(<SettingsMenu onPullLibrary={vi.fn()} setIsDropdownOpen={mocks.setIsDropdownOpen} />);
 
   expect(screen.getByText('Advanced Settings')).toBeTruthy();

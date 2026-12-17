@@ -1,4 +1,74 @@
-import { getTextSubRange, rangeTextExcludingInert } from '@/services/tts/wordHighlight';
+import { isMutedRubyNode } from '@/utils/ruby';
+
+const isInertText = (node: Node): boolean => {
+  if (isMutedRubyNode(node)) return true;
+  let p: Node | null = node.parentNode;
+  while (p) {
+    if (p.nodeType === Node.ELEMENT_NODE && (p as Element).hasAttribute('cfi-inert')) return true;
+    p = p.parentNode;
+  }
+  return false;
+};
+
+/** range.toString() minus any inert (gloss) text — the matching baseline. */
+export const rangeTextExcludingInert = (base: Range): string => {
+  const root = base.commonAncestorContainer;
+  const doc = root.ownerDocument ?? (root as Document);
+  if (root.nodeType === Node.TEXT_NODE) {
+    if (isInertText(root)) return '';
+    return (root as Text).data.slice(base.startOffset, base.endOffset);
+  }
+  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let out = '';
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (!base.intersectsNode(node) || isInertText(node)) continue;
+    const text = node as Text;
+    const from = node === base.startContainer ? base.startOffset : 0;
+    const to = node === base.endContainer ? base.endOffset : text.data.length;
+    if (to > from) out += text.data.slice(from, to);
+  }
+  return out;
+};
+
+// Extract the sub-range covering [start, end) of base.toString() excluding inert text.
+export const getTextSubRange = (base: Range, start: number, end: number): Range | null => {
+  if (start < 0 || end <= start) return null;
+  const root = base.commonAncestorContainer;
+  const doc = root.ownerDocument ?? (root as Document);
+  const textNodes = function* () {
+    if (root.nodeType === Node.TEXT_NODE) {
+      yield root;
+      return;
+    }
+    const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!isInertText(node)) yield node;
+    }
+  };
+  let pos = 0;
+  let startNode: Text | null = null;
+  let startOffset = 0;
+  for (const node of textNodes()) {
+    if (!base.intersectsNode(node)) continue;
+    const text = node as Text;
+    const from = node === base.startContainer ? base.startOffset : 0;
+    const to = node === base.endContainer ? base.endOffset : text.data.length;
+    if (to <= from) continue;
+    const len = to - from;
+    if (!startNode && pos + len > start) {
+      startNode = text;
+      startOffset = from + (start - pos);
+    }
+    if (startNode && pos + len >= end) {
+      const range = doc.createRange();
+      range.setStart(startNode, startOffset);
+      range.setEnd(text, from + (end - pos));
+      return range;
+    }
+    pos += len;
+  }
+  return null;
+};
 
 // The document selection when it is a non-empty range inside `container`;
 // null for no selection, a collapsed one, or one made somewhere else.

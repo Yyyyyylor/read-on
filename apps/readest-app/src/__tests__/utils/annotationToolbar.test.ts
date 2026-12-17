@@ -29,7 +29,7 @@ describe('annotationToolbar helpers', () => {
       'search',
       'dictionary',
       'translate',
-      'tts',
+      'selectionAI',
       'proofread',
     ]);
     expect(DEFAULT_ANNOTATION_TOOLBAR_ITEMS).not.toContain('share');
@@ -70,7 +70,7 @@ describe('annotationToolbar helpers', () => {
       'xray',
       'vocabulary',
       'translate',
-      'tts',
+      'selectionAI',
       'proofread',
       'share',
       'shareqr',

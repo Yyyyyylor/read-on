@@ -304,7 +304,7 @@ describe('Annotator popup shortcuts', () => {
   // fell back to false. useTTSControl then took the startFromRange branch,
   // which begins at the top of the containing block and carries on through the
   // book -- reading from the start of the paragraph and past the selection.
-  test('onReadAloudSelection speaks only the selection', async () => {
+  test('does not expose the removed read aloud command', async () => {
     render(<Annotator bookKey='book-1' contentInsets={{ top: 0, right: 0, bottom: 0, left: 0 }} />);
     await selectMainViewText();
 
@@ -320,9 +320,8 @@ describe('Annotator popup shortcuts', () => {
     });
     eventDispatcher.off('tts-speak', capture);
 
-    expect(handled).toBe(true);
-    expect(speaks).toHaveLength(1);
-    expect(speaks[0]!.oneTime).toBe(true);
+    expect(handled).toBeUndefined();
+    expect(speaks).toHaveLength(0);
   });
 
   // #7926: with Copy with Citation on, Copy puts the book, chapter and the

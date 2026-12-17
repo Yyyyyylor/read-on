@@ -482,7 +482,7 @@ export const useCapturedTurn = (bookKey: string, viewRef: React.RefObject<Foliat
       isCaptureAllowed: () => !isCapturedSurfaceBlockedByOverlay(),
       isPreviewAllowed: () => {
         const state = useReaderStore.getState().viewStates[bookKey];
-        return !state?.ttsEnabled && !state?.autoScrollEnabled;
+        return !state?.autoScrollEnabled;
       },
       onCovered: async (_style, surfaceAlreadyPainted) => {
         // A warm low-alpha surface has already survived a compositor paint.
@@ -631,7 +631,7 @@ export const useCapturedTurn = (bookKey: string, viewRef: React.RefObject<Foliat
           preparePaintRaf = 0;
           if (cleanedUp || document.hidden) return;
           const currentViewState = useReaderStore.getState().viewStates[bookKey];
-          if (!currentViewState?.inited || currentViewState.ttsEnabled) return;
+          if (!currentViewState?.inited) return;
           // An Auto Scroll page wipe turns the pages itself (#7575). A warm-up
           // parks the live view on a neighbouring page under a native cover,
           // which flashed a stale page in the middle of the wipe.

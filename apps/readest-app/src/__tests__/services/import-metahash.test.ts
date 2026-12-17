@@ -2123,12 +2123,12 @@ describe('importBook narration badge', () => {
     return service.importBook(new File(['book'], 'narrated.epub'), books);
   };
 
-  it('marks a book that carries its recording, not one whose audio was stripped (#8598)', async () => {
-    expect((await importNarrated(4096))!.hasNarration).toBe(true);
+  it('imports EPUBs with or without audio without setting narration badges (#8598)', async () => {
+    expect((await importNarrated(4096))!.hasNarration).toBeUndefined();
     expect((await importNarrated(0))!.hasNarration).toBeUndefined();
   });
 
-  it('updates the badge of a book already in the library (#8598)', async () => {
+  it('clears stale narration badges on reimport (#8598)', async () => {
     const books: Book[] = [];
     const row = await importNarrated(0, books);
     row!.hasNarration = true;
@@ -2137,6 +2137,6 @@ describe('importBook narration badge', () => {
     expect(await importNarrated(0, books)).toBe(row);
     expect(row!.hasNarration).toBeUndefined();
     expect(await importNarrated(4096, books)).toBe(row);
-    expect(row!.hasNarration).toBe(true);
+    expect(row!.hasNarration).toBeUndefined();
   });
 });

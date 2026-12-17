@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from '@testing-library/react';
+import { renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useTextTranslation } from '@/app/reader/hooks/useTextTranslation';
 import { eventDispatcher } from '@/utils/event';
@@ -7,9 +7,10 @@ import type { FileSystem } from '@/types/system';
 import type { ViewSettings } from '@/types/book';
 import { getDefaultViewSettings } from '@/services/settingsService';
 
+const translate = vi.fn(async (texts: string[]) => texts);
 vi.mock('@/hooks/useTranslator', () => ({
   useTranslator: () => ({
-    translate: async (texts: string[]) => texts.map((s) => `Перевод: ${s}`),
+    translate,
   }),
 }));
 
@@ -63,6 +64,7 @@ const renderWith = (ttsReadAloudText: string) => {
 };
 
 beforeEach(() => {
+  translate.mockClear();
   vi.stubGlobal('IntersectionObserver', OffscreenObserver);
   view = Object.assign(document.createElement('div'), { renderer: {} });
   document.body.append(view);
@@ -77,11 +79,13 @@ afterEach(() => {
 it.each([
   'translated',
   'both',
-])('translates ahead of speech the page does not show when Read Aloud reads %s text', async (mode) => {
+])('ignores legacy speech positions for offscreen %s text', async (mode) => {
   const hook = renderWith(mode);
   const [section] = loadSections(Array.from({ length: 10 }, (_, i) => `Paragraph ${i + 1}`));
   speak(section![0]!);
-  await waitFor(() => expect(translation(section![5]!)).toBe('Перевод: Paragraph 6'));
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(translate).not.toHaveBeenCalled();
+  expect(translation(section![5]!)).toBeUndefined();
   hook.unmount();
 });
 
@@ -94,10 +98,12 @@ it('leaves the page alone when Read Aloud reads only the source text', async () 
   hook.unmount();
 });
 
-it('translates the start of the next loaded section while the last paragraphs are read', async () => {
+it('never prefetches another section for stale speech events', async () => {
   const hook = renderWith('translated');
   const [first, next] = loadSections(['One 1', 'One 2', 'One 3'], ['Two 1', 'Two 2']);
   speak(first![2]!);
-  await waitFor(() => expect(translation(next![0]!)).toBe('Перевод: Two 1'));
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(translate).not.toHaveBeenCalled();
+  expect(translation(next![0]!)).toBeUndefined();
   hook.unmount();
 });

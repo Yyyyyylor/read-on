@@ -30,7 +30,6 @@ import { RSVPControl } from '../rsvp';
 import MobileFooterBar from './MobileFooterBar';
 import DesktopFooterBar from './DesktopFooterBar';
 import { getFooterBarPosition, HORIZONTAL_SCROLLBAR_LIFT } from './position';
-import TTSControl from '../tts/TTSControl';
 
 const FooterBar: React.FC<FooterBarProps> = ({
   bookKey,
@@ -49,12 +48,11 @@ const FooterBar: React.FC<FooterBarProps> = ({
   const isFixedLayout = useBookDataStore((s) => !!s.getBookData(bookKey)?.isFixedLayout);
   const sections = useBookDataStore((s) => s.getBookData(bookKey)?.bookDoc?.sections);
   const { hoveredBookKey, setHoveredBookKey, bottomBarTab, setBottomBarTab } = useReaderStore();
-  const { getView, getViewState, getViewSettings } = useReaderStore();
+  const { getView, getViewSettings } = useReaderStore();
   const { isSideBarVisible, isSideBarPinned, setSideBarVisible } = useSidebarStore();
   const { acquireBackKeyInterception, releaseBackKeyInterception } = useDeviceControlStore();
 
   const view = getView(bookKey);
-  const viewState = getViewState(bookKey);
   const viewSettings = getViewSettings(bookKey);
 
   const actionTab = hoveredBookKey === bookKey ? bottomBarTab : '';
@@ -148,25 +146,12 @@ const FooterBar: React.FC<FooterBarProps> = ({
     view?.history.forward();
   }, [view]);
 
-  const handleSpeakText = useCallback(async () => {
-    const viewState = getViewState(bookKey);
-    if (!view || !getBookProgress(bookKey) || !viewState) return;
-
-    const eventType = viewState.ttsEnabled ? 'tts-stop' : 'tts-speak';
-    eventDispatcher.dispatch(eventType, { bookKey });
-  }, [view, getViewState, bookKey]);
-
   const handleSetActionTab = useCallback(
     (tab: string) => {
       const config = getConfig(bookKey);
       setBottomBarTab(bottomBarTab === tab ? '' : tab);
 
-      if (tab === 'tts') {
-        if (viewState?.ttsEnabled) {
-          setHoveredBookKey('');
-        }
-        handleSpeakText();
-      } else if (tab === 'toc') {
+      if (tab === 'toc') {
         setHoveredBookKey('');
         if (config?.viewSettings) {
           setConfig(bookKey, { viewSettings: { ...config.viewSettings, sideBarTab: 'toc' } });
@@ -186,12 +171,10 @@ const FooterBar: React.FC<FooterBarProps> = ({
       getConfig,
       bookKey,
       bottomBarTab,
-      viewState?.ttsEnabled,
       setConfig,
       setBottomBarTab,
       setSideBarVisible,
       setHoveredBookKey,
-      handleSpeakText,
     ],
   );
 
@@ -266,7 +249,6 @@ const FooterBar: React.FC<FooterBarProps> = ({
     navigationHandlers,
     forceMobileLayout,
     onSetActionTab: handleSetActionTab,
-    onSpeakText: handleSpeakText,
   };
 
   const needHorizontalScroll =
@@ -344,7 +326,6 @@ const FooterBar: React.FC<FooterBarProps> = ({
         <div className='bg-base-100 pointer-events-none absolute bottom-0 start-0 hidden h-[17px] w-full sm:block' />
       )}
 
-      <TTSControl bookKey={bookKey} gridInsets={gridInsets} />
       <RSVPControl bookKey={bookKey} gridInsets={gridInsets} />
     </>
   );

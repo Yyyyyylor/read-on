@@ -40,15 +40,7 @@ import { useResponsiveSize } from '@/hooks/useResponsiveSize';
 import { useDeviceControlStore } from '@/store/deviceStore';
 import { useFoliateEvents } from '../../hooks/useFoliateEvents';
 import { useRendererInputListeners } from '../../hooks/useRendererInputListeners';
-import { useBookOrbitNotesSync } from '../../hooks/useBookOrbitNotesSync';
-import { useGrimmoryNotesSync } from '../../hooks/useGrimmoryNotesSync';
 import { useNotesSync } from '../../hooks/useNotesSync';
-import { useReadwiseSync } from '../../hooks/useReadwiseSync';
-import { useHardcoverSync } from '../../hooks/useHardcoverSync';
-import { usePageboundSync } from '../../hooks/usePageboundSync';
-import { useNeoDBSync } from '../../hooks/useNeoDBSync';
-import { useNotionSync } from '../../hooks/useNotionSync';
-import { useObsidianSync } from '../../hooks/useObsidianSync';
 import { useTextSelector } from '../../hooks/useTextSelector';
 import { useXRayAutoUpdate } from '../../hooks/useXRayAutoUpdate';
 import { useXRayNames } from '../../hooks/useXRayNames';
@@ -93,7 +85,6 @@ import { AnnotationToolType } from '@/types/annotator';
 import { TransformContext } from '@/services/transformers/types';
 import { transformContent } from '@/services/transformService';
 import {
-  buildTTSSentenceHighlight,
   drawAnnotationOverlay,
   mergeRestyledAnnotation,
   removeBookNoteOverlays,
@@ -116,6 +107,8 @@ import { annotationToolButtons } from './AnnotationTools';
 import AnnotationRangeEditor from './AnnotationRangeEditor';
 import PageTurnHint from './PageTurnHint';
 import SelectionRangeEditor from './SelectionRangeEditor';
+import { SelectionAI } from '@/components/SelectionAI';
+
 import AnnotationPopup from './AnnotationPopup';
 import DictionaryPopup from './DictionaryPopup';
 import type { UseDictionaryResultsArgs, VocabularyCapture } from './DictionaryResultsView';
@@ -165,10 +158,7 @@ const isSameRange = (a: Range, b: Range) =>
   a.endContainer === b.endContainer &&
   a.endOffset === b.endOffset;
 
-// A page turn writes the book's progress and location. What follows them, drawing the shown page's
-// annotations, the BookOrbit and Grimmory notes passes and the Hardcover, Pagebound and NeoDB
-// position pushes, lives here, so a turn re-renders this and not the annotator with its popups and
-// toolbars.
+// Redraw annotations on page turns without re-rendering the selection toolbar.
 const PositionFollowers: React.FC<{
   bookKey: string;
   annotationIndex: AnnotationIndex;
@@ -178,11 +168,6 @@ const PositionFollowers: React.FC<{
   const progress = useBookProgress(bookKey);
   useXRayAutoUpdate(bookKey, progress?.location);
   useXRayNames(bookKey, getView(bookKey), progress?.location, contentEpoch);
-  useBookOrbitNotesSync(bookKey);
-  useGrimmoryNotesSync(bookKey);
-  useHardcoverSync(bookKey);
-  usePageboundSync(bookKey);
-  useNeoDBSync(bookKey);
 
   useEffect(() => {
     if (!progress) return;
@@ -257,9 +242,6 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
   const saveBooknoteNoteText = useSaveBooknoteNoteText(bookKey);
 
   useNotesSync(bookKey);
-  useReadwiseSync(bookKey);
-  useNotionSync(bookKey);
-  useObsidianSync(bookKey);
 
   useEffect(() => {
     void loadCustomDictionaries(envConfig).catch((error) => {
@@ -415,6 +397,7 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
   const annotPopupMaxWidth = Math.min(useResponsiveSize(300), maxWidth);
   const annotPopupToolSize = useResponsiveSize(44);
   const annotPopupSeparatorSize = useResponsiveSize(12);
+  const [aiText, setAIText] = useState('');
   const toolbarToolTypes = getToolbarToolTypes(
     viewSettings.annotationToolbarItems,
     canShare,
@@ -1291,12 +1274,11 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
     eventDispatcher.on('export-annotations', handleExportMarkdown);
     eventDispatcher.on('clear-annotations', handleClearAnnotations);
     eventDispatcher.on('import-annotations', handleImportAnnotations);
-    eventDispatcher.on('create-tts-highlight', handleCreateTTSHighlight);
+
     return () => {
       eventDispatcher.off('export-annotations', handleExportMarkdown);
       eventDispatcher.off('clear-annotations', handleClearAnnotations);
       eventDispatcher.off('import-annotations', handleImportAnnotations);
-      eventDispatcher.off('create-tts-highlight', handleCreateTTSHighlight);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -1524,7 +1506,7 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
           handleTranslation();
           break;
         case 'tts':
-          handleSpeakText(true);
+          handleShowAnnotPopup();
           break;
         case 'share':
           handleShare();
@@ -2008,29 +1990,6 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
     return created;
   };
 
-  const handleCreateTTSHighlight = (event: CustomEvent) => {
-    const detail = event.detail as { bookKey: string; cfi: string; text: string } | undefined;
-    if (!detail || detail.bookKey !== bookKey) return;
-    const { settings } = useSettingsStore.getState();
-    const style = settings.globalReadSettings.highlightStyle;
-    const color = settings.globalReadSettings.highlightStyles[style];
-    const { booknotes: annotations = [] } = getConfig(bookKey)!;
-    const page = getBookProgress(bookKey)?.page;
-    const annotation = buildTTSSentenceHighlight(
-      annotations,
-      { cfi: detail.cfi, text: detail.text, style, color, page },
-      Date.now(),
-    );
-    if (!annotation) return;
-    annotations.push(annotation);
-    const updatedConfig = updateBooknotes(bookKey, annotations);
-    if (updatedConfig) {
-      saveConfig(envConfig, bookKey, updatedConfig, settings);
-    }
-    const views = getViewsById(bookKey.split('-')[0]!);
-    views.forEach((view) => view?.addAnnotation(annotation));
-  };
-
   /**
    * Toggle the `global` flag on the annotation currently anchored at
    * `selection.cfi`. When enabling, fan out overlays for every other
@@ -2345,26 +2304,6 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
   // the selection and stops or starts an open-ended session from it, and every
   // entry point here means the former. Defaulting it silently turned Ctrl/Cmd+R
   // into "start the book from this paragraph" (#5011).
-  const handleSpeakText = async (oneTime: boolean) => {
-    if (!selection || !selection.text) return;
-    // TTS walks the main view's documents; a popup-window range can't seed it
-    // (the toolbar button is disabled, this guards the keyboard shortcut).
-    if (selection.popup) return;
-    setShowAnnotPopup(false);
-    setEditingAnnotation(null);
-    eventDispatcher.dispatch('tts-speak', {
-      bookKey,
-      oneTime,
-      // Clone so clearing the live selection below can't disturb the range
-      // TTS uses to choose where to start.
-      range: selection.range.cloneRange(),
-      index: selection.index,
-    });
-    // The word was only selected to pick where to start reading; drop the
-    // selection so its highlight isn't left behind once TTS begins.
-    view?.deselect();
-  };
-
   const handleProofread = () => {
     // With no active selection the shortcut (Ctrl/Cmd+P) has nothing to turn
     // into a rule, so reuse it to open the replacement-rules manager instead.
@@ -2429,11 +2368,6 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
       onDictionarySelection: () => {
         if (!selection?.text) return false;
         handleDictionary();
-        return true;
-      },
-      onReadAloudSelection: () => {
-        if (!selection?.text || selection.popup) return false;
-        handleSpeakText(true);
         return true;
       },
       onProofreadSelection: () => {
@@ -3041,15 +2975,19 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
           onClick: handleXRay,
           disabled: !isXRayAvailable(token),
         };
+      case 'selectionAI':
+        return {
+          tooltipText: label,
+          Icon,
+          onClick: () => {
+            if (selection?.text) {
+              setAIText(selection.text);
+              handleDismissPopupAndSelection();
+            }
+          },
+        };
       case 'translate':
         return { tooltipText: _(label), Icon, onClick: handleTranslation };
-      case 'tts':
-        return {
-          tooltipText: _(label),
-          Icon,
-          onClick: () => handleSpeakText(true),
-          disabled: !!selection?.popup,
-        };
       case 'proofread':
         return {
           tooltipText: _(label),
@@ -3131,6 +3069,7 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
 
   return (
     <div ref={containerRef} role='toolbar' tabIndex={-1}>
+      {aiText && <SelectionAI text={aiText} onClose={() => setAIText('')} />}
       <PageTurnHint bookKey={bookKey} contentInsets={contentInsets} hint={turnHint} />
       <PositionFollowers
         bookKey={bookKey}

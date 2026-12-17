@@ -8,8 +8,9 @@ import { FiImage } from 'react-icons/fi';
 import { PiHighlighterFill } from 'react-icons/pi';
 import { LuBookA, LuBookOpenText, LuBookPlus, LuScanSearch, LuSparkles } from 'react-icons/lu';
 import { BsPencilSquare } from 'react-icons/bs';
+import { RiSparklingLine } from 'react-icons/ri';
 import { BsTranslate } from 'react-icons/bs';
-import { FaHeadphones } from 'react-icons/fa6';
+
 import { IoIosBuild } from 'react-icons/io';
 import { AnnotationToolType } from '@/types/annotator';
 import { isSystemDictionarySupported } from '@/services/dictionaries/systemDictionary';
@@ -24,7 +25,7 @@ type AnnotationToolButton = {
 };
 
 function createAnnotationToolButtons<T extends AnnotationToolType>(
-  buttons: AnnotationToolType extends T
+  buttons: Exclude<AnnotationToolType, 'tts'> extends T
     ? {
         [K in T]: {
           type: K;
@@ -113,11 +114,10 @@ export const annotationToolButtons = createAnnotationToolButtons([
     quickAction: true,
   },
   {
-    type: 'tts',
-    label: _('Speak'),
-    tooltip: _('Read text aloud after selection'),
-    Icon: FaHeadphones,
-    quickAction: true,
+    type: 'selectionAI',
+    label: '选文 AI',
+    tooltip: '翻译、解释或总结选文',
+    Icon: RiSparklingLine,
   },
   {
     type: 'proofread',

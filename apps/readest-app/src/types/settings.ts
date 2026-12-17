@@ -713,6 +713,20 @@ export interface SystemSettings {
   /** Optional by design — see {@link ReadestCloudSettings}. Never defaulted. */
   readestCloud?: ReadestCloudSettings;
   webdav: WebDAVSettings;
+  // No connection details or secrets. A restored flag cannot authorize a session.
+  sftp?: Pick<
+    WebDAVSettings,
+    | 'enabled'
+    | 'syncProgress'
+    | 'syncNotes'
+    | 'syncBooks'
+    | 'syncFonts'
+    | 'fullSync'
+    | 'strategy'
+    | 'deviceId'
+    | 'lastSyncedAt'
+    | 'providerSelectedAt'
+  >;
   googleDrive: GoogleDriveSettings;
   s3: S3Settings;
   onedrive: OneDriveSettings;

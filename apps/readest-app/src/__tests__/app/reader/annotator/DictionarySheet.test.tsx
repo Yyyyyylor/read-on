@@ -340,7 +340,6 @@ const buildExactProvider = (storedHeadword: string): DictionaryProvider => {
 // ---------------------------------------------------------------------------
 
 import DictionarySheet from '@/app/reader/components/annotator/DictionarySheet';
-import { pronounceWord, warmWordAudio } from '@/services/tts/wordPronouncer';
 
 const renderSheet = (
   props: Partial<{
@@ -401,24 +400,6 @@ describe('DictionarySheet — header', () => {
 });
 
 describe('DictionarySheet — speak button', () => {
-  it('warms audio and pronounces the current word when the speaker is tapped', async () => {
-    providersForNextRender.push(buildRealStarDictProvider());
-    renderSheet({ word: 'hello', lang: 'en' });
-
-    const speak = await waitFor(() => screen.getByLabelText('Speak'));
-    fireEvent.click(speak);
-
-    expect(warmWordAudio).toHaveBeenCalledTimes(1);
-    expect(pronounceWord).toHaveBeenCalledWith(
-      'hello',
-      'en',
-      expect.any(Object),
-      expect.any(Function),
-    );
-  });
-});
-
-describe('DictionarySheet — concurrent lookup', () => {
   it('fans out lookups across every enabled definition provider', async () => {
     const stardict = buildRealStarDictProvider();
     const dictd = buildRealDictdProvider();

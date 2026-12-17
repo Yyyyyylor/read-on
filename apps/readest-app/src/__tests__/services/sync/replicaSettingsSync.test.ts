@@ -1282,3 +1282,11 @@ describe('flushSettingsPublish', () => {
     expect(order).toEqual(['queued', 'pushed']);
   });
 });
+
+// This unit suite exercises the upstream replica algorithm against fake I/O.
+// Simulate a provider here only. The production gate and network refusal are
+// exercised without mocks in cloudSyncProvider.test.ts.
+vi.mock('@/services/sync/cloudSyncProvider', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/sync/cloudSyncProvider')>()),
+  isReadestCloudEnabled: () => true,
+}));

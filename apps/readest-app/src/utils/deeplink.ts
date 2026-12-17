@@ -33,7 +33,7 @@ const parseReadestUrl = (
 
   let segments: string[];
 
-  if (parsed.protocol === 'readest:') {
+  if (parsed.protocol === 'readon:' || parsed.protocol === 'readest:') {
     // readest:// URLs park their first path segment in `host`, not pathname.
     segments = [parsed.host, ...parsed.pathname.split('/')].filter(Boolean);
   } else if (
@@ -69,7 +69,7 @@ export const buildAnnotationWebUrl = ({ bookHash, noteId, cfi }: AnnotationDeepL
  * and direct deeplink scenarios. Markdown export uses the HTTPS form.
  */
 export const buildAnnotationAppUrl = ({ bookHash, noteId, cfi }: AnnotationDeepLink): string => {
-  const base = `readest://book/${bookHash}/annotation/${noteId}`;
+  const base = `readon://book/${bookHash}/annotation/${noteId}`;
   return cfi ? `${base}?cfi=${encodeURIComponent(cfi)}` : base;
 };
 
@@ -138,7 +138,7 @@ export const parseBookDeepLink = (
 
 /** The app link that opens a book, at `cfi` when given (see `parseBookDeepLink`). */
 export const buildBookAppLink = (bookHash: string, cfi?: string): string =>
-  `readest://book/${encodeURIComponent(bookHash)}${cfi ? `?cfi=${encodeURIComponent(cfi)}` : ''}`;
+  `readon://book/${encodeURIComponent(bookHash)}${cfi ? `?cfi=${encodeURIComponent(cfi)}` : ''}`;
 
 /**
  * Parse a CrossPoint reader sign-in link: `https://web.readest.com/link?code=…`

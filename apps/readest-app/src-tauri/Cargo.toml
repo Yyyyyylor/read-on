@@ -15,6 +15,7 @@ name = "readestlib"
 crate-type = ["staticlib", "cdylib", "lib"]
 
 [features]
+sftp-trial = []
 default = ["wry"]
 # WebView2 / WKWebView runtime, and on Linux the WebKitGTK one, which is left
 # only for the webdriver test harness (scripts/test-tauri.sh) — every Linux
@@ -47,7 +48,7 @@ log = "0.4"
 thiserror = "2"
 walkdir = "2"
 tokio = { version = "1", features = ["fs", "net", "sync", "time"] }
-tokio-util = { version = "0.7", features = ["codec", "rt"] }
+tokio-util = { version = "0.7", features = ["codec", "rt", "io-util"] }
 futures-util = "0.3"
 futures = "0.3.31"
 read-progress-stream = "1.0.0"
@@ -87,7 +88,6 @@ tauri-plugin-haptics = "2"
 tauri-plugin-biometric = "2"
 tauri-plugin-persisted-scope = "2"
 tauri-plugin-native-bridge = { path = "./plugins/tauri-plugin-native-bridge" }
-tauri-plugin-native-tts = { path = "./plugins/tauri-plugin-native-tts" }
 tauri-plugin-webview-upgrade = { path = "./plugins/tauri-plugin-webview-upgrade" }
 tauri-plugin-websocket = "2"
 tauri-plugin-sharekit = "0.3"
@@ -218,7 +218,6 @@ tauri-plugin-dialog = "2"
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-cli = "2"
 tauri-plugin-single-instance = "2"
-tauri-plugin-updater = "2"
 tauri-plugin-window-state = "2"
 discord-rich-presence = "1.0.0"
 
@@ -235,4 +234,9 @@ windows = { version = "0.61", features = [
 ] }
 
 [target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21.1"
 libc = "0.2"
+
+[target.'cfg(any(target_os = "android", target_os = "windows"))'.dependencies]
+russh = { version = "0.66.2", default-features = false, features = ["ring", "rsa"] }
+sha2 = "0.10"

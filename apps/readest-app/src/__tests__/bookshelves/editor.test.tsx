@@ -392,14 +392,14 @@ describe('bookshelf editor', () => {
   it('previews Finished books ahead of an earlier exclusive shelf', () => {
     const base = defaultBookshelves(DEFAULT_SYSTEM_SETTINGS);
     const clock = new HlcGenerator('test');
-    const audio: BookshelfDefinition = {
-      ...createBookshelf('Audio shelf'),
+    const custom: BookshelfDefinition = {
+      ...createBookshelf('Custom shelf'),
       exclusive: true,
       filters: {
         type: 'group',
         match: 'all',
         children: [
-          { type: 'rule', field: 'audio', kind: 'boolean', operator: 'equals', value: true },
+          { type: 'rule', field: 'title', kind: 'text', operator: 'equals', value: 'Book 0' },
         ],
       },
     };
@@ -407,7 +407,7 @@ describe('bookshelf editor', () => {
       { rows: {} },
       base,
       [
-        audio,
+        custom,
         ...base.map((s) => (s.id === 'finished' ? { ...s, enabled: true, exclusive: true } : s)),
       ],
       { userId: '', deviceId: 'test', next: () => clock.next() },
@@ -419,13 +419,13 @@ describe('bookshelf editor', () => {
       library: [
         {
           ...useLibraryStore.getState().library[0]!,
-          format: 'ABS',
+          format: 'EPUB',
           readingStatus: 'finished',
         },
       ],
     });
     render(<BookshelvesEditor />);
-    fireEvent.click(screen.getByRole('button', { name: 'Audio shelf' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Custom shelf' }));
     expect(screen.getByTestId('preview').textContent).toBe('');
     expect(screen.getByText('0 displayed · 1 matching · 1 excluded')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Finished books' }));

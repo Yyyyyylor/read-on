@@ -132,11 +132,11 @@ fn is_within_app_storage(file_path: &Path, roots: &[PathBuf]) -> bool {
     roots.iter().any(|root| file_path.starts_with(root))
 }
 
-/// A custom data location keeps every file beneath a folder named `Readest`,
-/// which the `**/Readest/**/*` fs capability already grants to the fs plugin.
-/// Match a whole path component so `Readest-agent.plist` stays foreign.
+/// A custom data location keeps every file beneath a folder named `ReadOn`,
+/// which the `**/ReadOn/**/*` fs capability already grants to the fs plugin.
+/// Match a whole path component so `ReadOn-agent.plist` stays foreign.
 fn is_within_data_dir(file_path: &Path) -> bool {
-    file_path.components().any(|c| c.as_os_str() == "Readest")
+    file_path.components().any(|c| c.as_os_str() == "ReadOn")
 }
 
 /// Refuse `..` before resolving, so neither traversal nor a symlink can carry
@@ -729,20 +729,21 @@ mod tests {
 
     #[test]
     fn data_dir_authorizes_custom_library_locations() {
-        // Custom data locations always keep their files beneath a `Readest`
+        // Custom data locations always keep their files beneath a `ReadOn`
         // folder (#6383): iCloud Drive, Android shared storage, portable Windows.
         for path in [
-            "/Users/x/Library/Mobile Documents/com~apple~CloudDocs/Resources/Readest/Readest/Books/h/book.epub",
-            "/storage/emulated/0/Books/Readest/Readest/Books/h/book.epub",
-            "/Users/x/Apps/Readest-portable/Readest/Books/h/book.epub",
-            "/Users/x/Readest",
+            "/Users/x/Library/Mobile Documents/com~apple~CloudDocs/Resources/ReadOn/ReadOn/Books/h/book.epub",
+            "/storage/emulated/0/Books/ReadOn/ReadOn/Books/h/book.epub",
+            "/Users/x/Apps/ReadOn-portable/ReadOn/Books/h/book.epub",
+            "/Users/x/ReadOn",
         ] {
             assert!(is_within_data_dir(Path::new(path)), "{path}");
         }
         for path in [
-            "/Users/x/Library/LaunchAgents/Readest-agent.plist",
-            "/Users/x/Apps/Readest-portable/secrets.txt",
+            "/Users/x/Library/LaunchAgents/ReadOn-agent.plist",
+            "/Users/x/Apps/ReadOn-portable/secrets.txt",
             "/Users/x/.ssh/id_rsa",
+            "/storage/emulated/0/Readest/Books/old.epub",
         ] {
             assert!(!is_within_data_dir(Path::new(path)), "{path}");
         }
@@ -752,7 +753,7 @@ mod tests {
     #[test]
     fn data_dir_does_not_authorize_escapes_from_a_readest_folder() {
         let temp = std::env::temp_dir().join(format!("readest-data-dir-{}", std::process::id()));
-        let data = temp.join("Readest");
+        let data = temp.join("ReadOn");
         let secret = temp.join("secret");
         std::fs::create_dir_all(&data).unwrap();
         std::fs::create_dir_all(&secret).unwrap();
@@ -774,17 +775,17 @@ mod tests {
     #[test]
     fn app_storage_does_not_authorize_brand_names_in_foreign_paths() {
         let roots = [PathBuf::from(
-            "/Users/victim/Library/Application Support/com.bilingify.readest",
+            "/Users/victim/Library/Application Support/io.github.yyyyyylor.readon",
         )];
         for path in [
-            "/Users/victim/Library/LaunchAgents/Readest-agent.plist",
-            "/Users/victim/Documents/com.bilingify.readest-secrets.txt",
-            "/Users/victim/Library/Application Support/com.bilingify.readest-other/file",
+            "/Users/victim/Library/LaunchAgents/ReadOn-agent.plist",
+            "/Users/victim/Documents/io.github.yyyyyylor.readon-secrets.txt",
+            "/Users/victim/Library/Application Support/io.github.yyyyyylor.readon-other/file",
         ] {
             assert!(!is_within_app_storage(Path::new(path), &roots));
         }
         assert!(is_within_app_storage(
-            Path::new("/Users/victim/Library/Application Support/com.bilingify.readest/Readest/Books/book.epub"),
+            Path::new("/Users/victim/Library/Application Support/io.github.yyyyyylor.readon/ReadOn/Books/book.epub"),
             &roots,
         ));
     }
@@ -818,7 +819,7 @@ mod tests {
         // `..` traversal, whether the path is relative or absolute.
         assert!(has_disallowed_components("foo/../bar"));
         assert!(has_disallowed_components(
-            "/home/user/Readest/../../.ssh/id_rsa"
+            "/home/user/ReadOn/../../.ssh/id_rsa"
         ));
     }
 
@@ -828,14 +829,14 @@ mod tests {
         assert!(!has_disallowed_components(
             "/Users/x/Library/Caches/app/book.epub"
         ));
-        assert!(!has_disallowed_components("/Users/x/Readest/Books/h.epub"));
+        assert!(!has_disallowed_components("/Users/x/ReadOn/Books/h.epub"));
     }
 
     #[cfg(windows)]
     #[test]
     fn accepts_plain_absolute_paths_windows() {
         assert!(!has_disallowed_components(
-            "C:\\Users\\x\\AppData\\Roaming\\Readest\\Books\\h.epub"
+            "C:\\Users\\x\\AppData\\Roaming\\ReadOn\\Books\\h.epub"
         ));
     }
 

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import * as policy from '@/services/sync/cloudSyncProvider';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import type { SyncData } from '@/libs/sync';
@@ -112,7 +113,25 @@ afterEach(() => {
   cleanup();
 });
 
+test('a stale sync context cannot start upstream traffic or record a success', async () => {
+  const { result } = renderHook(() => useSync());
+  await act(async () => {
+    await result.current.pullChanges('notes', 0, vi.fn(), vi.fn());
+    await result.current.pushChanges({ notes: [] });
+  });
+  expect(syncClientMock.pullChanges).not.toHaveBeenCalled();
+  expect(syncClientMock.pushChanges).not.toHaveBeenCalled();
+  expect(h.storeState.saveSettings).not.toHaveBeenCalled();
+  expect(readFlowState().entries).toEqual([]);
+});
 describe('useSync data flow', () => {
+  // This suite exercises the retained algorithm against the in-memory client.
+  // The actual application policy is tested separately, without this spy.
+  beforeEach(() => {
+    const channel = vi.spyOn(policy, 'isReadestCloudEnabled').mockReturnValue(true);
+    return () => channel.mockRestore();
+  });
+
   const pull = (type: 'books' | 'configs' | 'notes') => {
     const { result } = renderHook(() => useSync());
     return act(async () => {

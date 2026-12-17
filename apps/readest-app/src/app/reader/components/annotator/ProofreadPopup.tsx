@@ -63,7 +63,6 @@ const ProofreadPopup: React.FC<ProofreadPopupProps> = ({
   const [wholeWord, setWholeWord] = useState(!isPunctuationOnly(selection?.text || ''));
   const [isRegex, setIsRegex] = useState(false);
   const [scope, setScope] = useState<ProofreadScope>('selection');
-  const [onlyForTTS, setOnlyForTTS] = useState(false);
 
   const inputRef = useRef<HTMLInputElement>(null);
   useAutoFocus<HTMLInputElement>({ ref: inputRef });
@@ -142,7 +141,6 @@ const ProofreadPopup: React.FC<ProofreadPopupProps> = ({
         enabled: true,
         caseSensitive,
         wholeWord: isRegex ? false : wholeWord,
-        onlyForTTS: scope !== 'selection' ? onlyForTTS : undefined,
       };
       onConfirm?.(options);
 
@@ -150,7 +148,7 @@ const ProofreadPopup: React.FC<ProofreadPopupProps> = ({
 
       onDismiss();
 
-      if (scope !== 'selection' && !onlyForTTS) {
+      if (scope !== 'selection') {
         if (getView(bookKey)) {
           recreateViewer(envConfig, bookKey);
         }
@@ -264,18 +262,6 @@ const ProofreadPopup: React.FC<ProofreadPopupProps> = ({
                 className={toggleClassName(isDarkMode)}
                 checked={isRegex}
                 onChange={(e) => setIsRegex(e.target.checked)}
-              />
-            </label>
-
-            <label className='flex cursor-pointer items-center gap-2'>
-              <span className='line-clamp-1 text-xs' title={_('Only for TTS:')}>
-                {_('Only for TTS:')}
-              </span>
-              <Toggle
-                className={toggleClassName(isDarkMode)}
-                disabled={scope === 'selection'}
-                checked={onlyForTTS}
-                onChange={(e) => setOnlyForTTS(e.target.checked)}
               />
             </label>
           </div>

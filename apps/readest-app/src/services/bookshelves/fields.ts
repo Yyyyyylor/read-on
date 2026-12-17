@@ -1,12 +1,13 @@
 import type { Book } from '@/types/book';
 import type { BookshelfFieldKind, BookshelfOperator } from '@/types/bookshelf';
+import { isAudiobook } from '@/utils/audiobook';
 import { stubTranslation as _ } from '@/utils/misc';
 
 // Defined here, not in utils/book.ts (which re-exports it): the replica sync
 // API route reaches this module, and utils/book.ts loads the document parsers
 // and language detection on every cold Worker start.
 export const getBookPageCount = (book: Book): number | undefined =>
-  book.progress?.[1] || book.pageCount || undefined;
+  isAudiobook(book) ? undefined : book.progress?.[1] || book.pageCount || undefined;
 
 type FieldValue = string | number | boolean | string[] | undefined;
 export interface BookshelfField {

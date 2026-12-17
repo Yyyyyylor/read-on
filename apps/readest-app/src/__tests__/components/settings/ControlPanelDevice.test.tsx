@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, cleanup, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
+import { render, cleanup, screen, fireEvent, act, within } from '@testing-library/react';
 import { invoke } from '@tauri-apps/api/core';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
@@ -148,68 +148,23 @@ describe('Windows Explorer thumbnail preference (#7206)', () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
-  it('starts off, persists an explicit opt-in, and reloads the device preference', async () => {
+  it.each([
+    'enabled',
+    'disabled',
+    'denied',
+  ])('leaves Windows thumbnail registration untouched (%s)', async (state) => {
     platform.isWindowsApp = true;
-    let enabled = false;
-    vi.mocked(invoke).mockImplementation(async (command, args) => {
-      if (command === 'get_explorer_thumbnails_enabled') return enabled;
-      if (command === 'set_explorer_thumbnails_enabled') {
-        enabled = (args as { enabled: boolean }).enabled;
-        return;
-      }
-      throw new Error(`Unexpected command: ${command}`);
-    });
+    if (state === 'denied') vi.mocked(invoke).mockRejectedValue(new Error('Access denied'));
+    else vi.mocked(invoke).mockResolvedValue(state === 'enabled');
     const panel = render(<ControlPanel bookKey='test' onRegisterReset={() => {}} />);
-    await waitFor(() => expect(thumbnailSwitch().disabled).toBe(false));
-    expect(thumbnailSwitch().checked).toBe(false);
-    fireEvent.click(thumbnailSwitch());
-    await waitFor(() => expect(thumbnailSwitch().checked).toBe(true));
-    expect(invoke).toHaveBeenCalledWith('set_explorer_thumbnails_enabled', { enabled: true });
-    expect(saveSysSettings).not.toHaveBeenCalled();
+    await act(async () => {});
+    expect(thumbnailSwitch()).toBeNull();
     panel.unmount();
     render(<ControlPanel bookKey='test' onRegisterReset={() => {}} />);
-    await waitFor(() => expect(thumbnailSwitch().checked).toBe(true));
-    fireEvent.click(thumbnailSwitch());
-    await waitFor(() => expect(thumbnailSwitch().checked).toBe(false));
-    expect(invoke).toHaveBeenCalledWith('set_explorer_thumbnails_enabled', { enabled: false });
-  });
-
-  it('allows an explicit opt-in after the initial preference read fails', async () => {
-    platform.isWindowsApp = true;
-    vi.mocked(invoke).mockRejectedValueOnce(new Error('Invalid registry value'));
-    vi.mocked(invoke).mockResolvedValue(undefined);
-    render(<ControlPanel bookKey='test' onRegisterReset={() => {}} />);
-    await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
-    expect(thumbnailSwitch().disabled).toBe(false);
-    fireEvent.click(thumbnailSwitch());
-    await waitFor(() => expect(thumbnailSwitch().checked).toBe(true));
-    expect(invoke).toHaveBeenCalledWith('set_explorer_thumbnails_enabled', { enabled: true });
-    expect(screen.queryByRole('alert')).toBeNull();
-  });
-
-  it('keeps the saved value while a write is pending and after a failed write', async () => {
-    platform.isWindowsApp = true;
-    let rejectWrite: (error: Error) => void = () => {};
-    vi.mocked(invoke).mockImplementation((command) => {
-      if (command === 'get_explorer_thumbnails_enabled') return Promise.resolve(true);
-      return new Promise((_resolve, reject) => {
-        rejectWrite = reject;
-      });
-    });
-    render(<ControlPanel bookKey='test' onRegisterReset={() => {}} />);
-    await waitFor(() => expect(thumbnailSwitch().checked).toBe(true));
-    fireEvent.click(thumbnailSwitch());
-    expect(thumbnailSwitch().disabled).toBe(true);
-    expect(thumbnailSwitch().checked).toBe(true);
-    await act(async () => rejectWrite(new Error('Access denied')));
-    expect(thumbnailSwitch().checked).toBe(true);
-    expect(thumbnailSwitch().disabled).toBe(false);
-    expect(screen.getByRole('alert').textContent).toContain(
-      'Could not update File Explorer thumbnails',
-    );
+    expect(screen.queryByText('Use Readest for File Explorer thumbnails')).toBeNull();
+    expect(invoke).not.toHaveBeenCalled();
   });
 });
-
 describe('Settings > Behavior > Device > Gamepad Support', () => {
   it('reflects the saved gamepad preference', () => {
     sysSettings['gamepadEnabled'] = false;

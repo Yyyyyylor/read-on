@@ -40,13 +40,13 @@ afterEach(() => {
 });
 
 describe('queueOPDSBookUploads', () => {
-  test('queues an upload for a new book after the init delay', () => {
+  test('init delay cannot reactivate an upstream upload', () => {
     const book = makeBook('b1');
     queueOPDSBookUploads(true, useSettingsStore.getState().settings, [book]);
 
     expect(mockedQueueUpload).not.toHaveBeenCalled();
     vi.advanceTimersByTime(3000);
-    expect(mockedQueueUpload).toHaveBeenCalledWith(book);
+    expect(mockedQueueUpload).not.toHaveBeenCalled();
   });
 
   test('does NOT queue when the Manage Sync "Books" category is off', () => {
@@ -72,13 +72,13 @@ describe('queueOPDSBookUploads', () => {
     expect(mockedQueueUpload).not.toHaveBeenCalled();
   });
 
-  test('skips books that already have a cloud copy and dedupes by hash', () => {
+  test('blocks duplicate and previously uploaded books as well as fresh books', () => {
     const fresh = makeBook('fresh');
     const uploaded = makeBook('uploaded', { uploadedAt: 123 });
     queueOPDSBookUploads(true, useSettingsStore.getState().settings, [fresh, fresh, uploaded]);
 
     vi.advanceTimersByTime(3000);
-    expect(mockedQueueUpload).toHaveBeenCalledTimes(1);
-    expect(mockedQueueUpload).toHaveBeenCalledWith(fresh);
+    expect(mockedQueueUpload).not.toHaveBeenCalled();
+    expect(fresh.uploadedAt).toBeFalsy();
   });
 });

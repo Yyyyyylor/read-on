@@ -70,10 +70,15 @@ export interface FileSystem {
   readFile(path: string, base: BaseDir, mode: 'text' | 'binary'): Promise<string | ArrayBuffer>;
   writeFile(path: string, base: BaseDir, content: string | ArrayBuffer | File): Promise<void>;
   removeFile(path: string, base: BaseDir): Promise<void>;
-  readDir(path: string, base: BaseDir, extensions?: string[]): Promise<FileItem[]>;
+  readDir(
+    path: string,
+    base: BaseDir,
+    extensions?: string[],
+    strict?: boolean,
+  ): Promise<FileItem[]>;
   createDir(path: string, base: BaseDir, recursive?: boolean): Promise<void>;
   removeDir(path: string, base: BaseDir, recursive?: boolean): Promise<void>;
-  exists(path: string, base: BaseDir): Promise<boolean>;
+  exists(path: string, base: BaseDir, strict?: boolean): Promise<boolean>;
   stats(path: string, base: BaseDir): Promise<FileInfo>;
   getPrefix(base: BaseDir): Promise<string>;
 }
@@ -156,7 +161,7 @@ export interface AppService {
   createDir(path: string, base: BaseDir, recursive?: boolean): Promise<void>;
   deleteFile(path: string, base: BaseDir): Promise<void>;
   deleteDir(path: string, base: BaseDir, recursive?: boolean): Promise<void>;
-  exists(path: string, base: BaseDir): Promise<boolean>;
+  exists(path: string, base: BaseDir, strict?: boolean): Promise<boolean>;
   isDirectory(path: string, base: BaseDir): Promise<boolean>;
   stats(path: string, base: BaseDir): Promise<FileInfo>;
   getImageURL(path: string): Promise<string>;
@@ -166,7 +171,12 @@ export interface AppService {
   getCachedImageUrl(pathOrUrl: string): Promise<string>;
   selectDirectory(mode: SelectDirectoryMode): Promise<string>;
   selectFiles(name: string, extensions: string[]): Promise<string[]>;
-  readDirectory(path: string, base: BaseDir, extensions?: string[]): Promise<FileItem[]>;
+  readDirectory(
+    path: string,
+    base: BaseDir,
+    extensions?: string[],
+    strict?: boolean,
+  ): Promise<FileItem[]>;
   /**
    * Best-effort: extend the Tauri `fs_scope` and `asset_protocol_scope`
    * to cover the given paths. No-op on web. Used after a directory or

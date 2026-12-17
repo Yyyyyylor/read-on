@@ -90,11 +90,11 @@ describe('ContentNavBar placement over the footer (#7841)', () => {
     ).toBe('0px');
   });
 
-  it('stacks above the minimal Read Aloud card, which already sits on the footer', () => {
+  it('ignores legacy minimal player settings with and without a footer', () => {
     const minimal = settings({ showFooter: true, marginBottomPx: 44, ttsPlayerStyle: 'minimal' });
-    expect(navBarBottom(minimal, { ttsEnabled: true })).toBe('100px');
+    expect(navBarBottom(minimal, { ttsEnabled: true })).toBe('44px');
     expect(navBarBottom(minimal, { ttsEnabled: false })).toBe('44px');
-    expect(navBarBottom({ ...minimal, showFooter: false }, { ttsEnabled: true })).toBe('72px');
+    expect(navBarBottom({ ...minimal, showFooter: false }, { ttsEnabled: true })).toBe('0px');
   });
 
   it('ignores the full Read Aloud card, which hides with the toolbar', () => {

@@ -162,6 +162,9 @@ export async function loadSettings(ctx: Context): Promise<SystemSettings> {
     ...(ctx.isMobile ? DEFAULT_MOBILE_SYSTEM_SETTINGS : {}),
     ...settings,
   };
+  // SFTP authorization is native and per device. Never import a connection
+  // or private material from ordinary settings (including backup fallback).
+  delete settings.sftp;
   settings.globalReadSettings = {
     ...DEFAULT_READSETTINGS,
     ...(ctx.isMobile ? DEFAULT_MOBILE_READSETTINGS : {}),
@@ -256,7 +259,8 @@ export async function saveSettings(fs: FileSystem, settings: SystemSettings): Pr
       next.bookshelves || disk.bookshelves
         ? { ...next, bookshelves: mergeBookshelfStates(disk.bookshelves, next.bookshelves) }
         : next;
-    await safeSaveJSON(fs, SETTINGS_FILENAME, 'Settings', merged);
+    const { sftp: _localOnly, ...portable } = merged;
+    await safeSaveJSON(fs, SETTINGS_FILENAME, 'Settings', portable);
     if (saveCount === writing) pendingSettings = null;
   };
   settingsWrites = settingsWrites.catch(() => {}).then(write);

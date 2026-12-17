@@ -33,7 +33,7 @@ pub fn is_eink_device() -> bool {
 /// theme before the window draws, long before the Tauri runtime starts, so
 /// an e-ink launch can go white instead of through the dark splash (#7346).
 #[no_mangle]
-pub extern "system" fn Java_com_bilingify_readest_MainActivity_isEinkDevice(
+pub extern "system" fn Java_io_github_yyyyyylor_readon_MainActivity_isEinkDevice(
     _env: *mut std::ffi::c_void,
     _class: *mut std::ffi::c_void,
 ) -> u8 {

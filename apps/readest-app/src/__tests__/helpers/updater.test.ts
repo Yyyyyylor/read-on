@@ -177,12 +177,19 @@ describe('updater', () => {
       );
     });
 
-    test('handles windows platform', async () => {
+    test('skips upstream updates on windows (auto, manual, and nightly)', async () => {
       mockOsType.mockReturnValue('windows');
-      mockCheck.mockResolvedValue(null);
+      mockOsArch.mockReturnValue('x86_64');
+      mockCheck.mockResolvedValue({ version: '2.0.0' });
 
-      const result = await checkForAppUpdates(dummyTranslate, false);
-      expect(result).toBe(false);
+      expect(await checkForAppUpdates(dummyTranslate, true)).toBe(false);
+      expect(await checkForAppUpdates(dummyTranslate, false)).toBe(false);
+      expect(await checkForAppUpdates(dummyTranslate, false, 'nightly')).toBe(false);
+      expect(mockCheck).not.toHaveBeenCalled();
+      expect(mockTauriFetch).not.toHaveBeenCalled();
+      expect(MockWebviewWindowLastArgs).toHaveLength(0);
+      expect(mockSetUpdaterWindowVisible).not.toHaveBeenCalled();
+      expect(localStorage.getItem('lastAppUpdateCheck')).toBeNull();
     });
 
     test('handles linux platform', async () => {
@@ -193,121 +200,18 @@ describe('updater', () => {
       expect(result).toBe(true);
     });
 
-    test('checks Android update via fetch when OS is android', async () => {
+    test('skips upstream updates on android (auto, manual, and nightly)', async () => {
       mockOsType.mockReturnValue('android');
       mockOsArch.mockReturnValue('aarch64');
       mockAppVersion = '1.0.0';
 
-      mockTauriFetch.mockResolvedValue({
-        json: () =>
-          Promise.resolve({
-            version: '2.0.0',
-            platforms: { 'android-arm64': {} },
-          }),
-      });
-
-      const result = await checkForAppUpdates(dummyTranslate, false);
-
-      expect(result).toBe(true);
-      expect(mockSetUpdaterWindowVisible).toHaveBeenCalledWith(true, '2.0.0', '1.0.0');
-    });
-
-    test('Android check with android-armv7 platform on an armv7 device', async () => {
-      mockOsType.mockReturnValue('android');
-      mockOsArch.mockReturnValue('arm');
-      mockAppVersion = '1.0.0';
-
-      mockTauriFetch.mockResolvedValue({
-        json: () =>
-          Promise.resolve({
-            version: '2.0.0',
-            platforms: { 'android-armv7': {} },
-          }),
-      });
-
-      const result = await checkForAppUpdates(dummyTranslate, false);
-
-      expect(result).toBe(true);
-      expect(mockSetUpdaterWindowVisible).toHaveBeenCalled();
-    });
-
-    test('Android arm64 device is offered the update from a per-ABI manifest', async () => {
-      mockOsType.mockReturnValue('android');
-      mockOsArch.mockReturnValue('aarch64');
-      mockAppVersion = '1.0.0';
-
-      mockTauriFetch.mockResolvedValue({
-        json: () =>
-          Promise.resolve({
-            version: '2.0.0',
-            platforms: {
-              'android-arm64': {},
-              'android-armv7': {},
-              'android-legacy': {},
-              'android-universal': {},
-            },
-          }),
-      });
-
-      const result = await checkForAppUpdates(dummyTranslate, false);
-
-      expect(result).toBe(true);
-      expect(mockSetUpdaterWindowVisible).toHaveBeenCalledWith(true, '2.0.0', '1.0.0');
-    });
-
-    test('Android shows no update when the manifest lacks this ABI', async () => {
-      mockOsType.mockReturnValue('android');
-      mockOsArch.mockReturnValue('x86_64');
-      mockAppVersion = '1.0.0';
-
-      mockTauriFetch.mockResolvedValue({
-        json: () =>
-          Promise.resolve({
-            version: '2.0.0',
-            platforms: { 'android-arm64': {}, 'android-armv7': {} },
-          }),
-      });
-
-      await checkForAppUpdates(dummyTranslate, false);
-
+      expect(await checkForAppUpdates(dummyTranslate, true)).toBe(false);
+      expect(await checkForAppUpdates(dummyTranslate, false)).toBe(false);
+      expect(await checkForAppUpdates(dummyTranslate, false, 'nightly')).toBe(false);
+      expect(mockCheck).not.toHaveBeenCalled();
+      expect(mockTauriFetch).not.toHaveBeenCalled();
       expect(mockSetUpdaterWindowVisible).not.toHaveBeenCalled();
-    });
-
-    test('Android returns false when version is not newer', async () => {
-      mockOsType.mockReturnValue('android');
-      mockAppVersion = '2.0.0';
-
-      mockTauriFetch.mockResolvedValue({
-        json: () =>
-          Promise.resolve({
-            version: '1.0.0',
-            platforms: { 'android-arm64': {} },
-          }),
-      });
-
-      const result = await checkForAppUpdates(dummyTranslate, false);
-
-      expect(result).toBe(false);
-      expect(mockSetUpdaterWindowVisible).not.toHaveBeenCalled();
-    });
-
-    test('Android fetch failure throws error', async () => {
-      mockOsType.mockReturnValue('android');
-
-      mockTauriFetch.mockRejectedValue(new Error('Network error'));
-
-      await expect(checkForAppUpdates(dummyTranslate, false)).rejects.toThrow(
-        'Failed to fetch Android update info',
-      );
-    });
-
-    test('auto-check swallows Android update failure (READEST-22)', async () => {
-      mockOsType.mockReturnValue('android');
-      mockTauriFetch.mockRejectedValue(new Error('Network error'));
-
-      // Auto-check runs fire-and-forget on mount; a network failure must resolve
-      // false, not reject (which would become an unhandled rejection).
-      await expect(checkForAppUpdates(dummyTranslate, true)).resolves.toBe(false);
+      expect(localStorage.getItem('lastAppUpdateCheck')).toBeNull();
     });
 
     test('auto-check swallows desktop update failure (READEST-J)', async () => {
@@ -445,6 +349,7 @@ describe('updater', () => {
 
     test('uses tauri fetch when on tauri platform', async () => {
       mockIsTauriAppPlatform = true;
+      mockOsType.mockReturnValue('macos');
       mockAppVersion = '2.0.0';
       setLastShownReleaseNotesVersion('1.0.0');
 
@@ -454,6 +359,21 @@ describe('updater', () => {
 
       expect(result).toBe(true);
       expect(mockTauriFetch).toHaveBeenCalledWith('https://example.com/release-notes.json');
+    });
+
+    test.each([
+      'windows',
+      'android',
+    ] as const)('skips upstream release notes on native %s', async (platform) => {
+      mockIsTauriAppPlatform = true;
+      mockOsType.mockReturnValue(platform);
+      mockAppVersion = '2.0.0';
+      setLastShownReleaseNotesVersion('1.0.0');
+
+      expect(await checkAppReleaseNotes(true)).toBe(false);
+      expect(await checkAppReleaseNotes(false)).toBe(false);
+      expect(mockTauriFetch).not.toHaveBeenCalled();
+      expect(mockSetUpdaterWindowVisible).not.toHaveBeenCalled();
     });
   });
 

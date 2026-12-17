@@ -712,9 +712,7 @@ describe('useProgressSync', () => {
     expect(pushCallCount()).toBe(pushesBefore + 1);
   });
 
-  test('adds the read-aloud packs a peer recorded, without bumping updatedAt', async () => {
-    // Recording audio must never move reading progress: the packs merge as a
-    // union into the local config, with no save that would bump updatedAt.
+  test('ignores obsolete read-aloud packs without moving progress or bumping updatedAt', async () => {
     h.cfiCompareMock.mockReturnValue(0);
     h.state.viewSettings = { proofreadRules: [] };
     const updatedAt = h.config.updatedAt;
@@ -731,9 +729,8 @@ describe('useProgressSync', () => {
     renderHook(() => useProgressSync('h1-view1'));
     await advance(0);
 
-    expect(h.setConfigMock).toHaveBeenCalledWith('h1-view1', {
-      ttsPacks: { webdav: ['1-a.mp3', '2-b.mp3'], readest: [] },
-    });
+    expect(h.setConfigMock).not.toHaveBeenCalled();
+    expect(config.ttsPacks).toEqual({ webdav: ['1-a.mp3'] });
     expect(h.saveConfigMock).not.toHaveBeenCalled();
     expect(h.config.updatedAt).toBe(updatedAt);
     delete config.ttsPacks;

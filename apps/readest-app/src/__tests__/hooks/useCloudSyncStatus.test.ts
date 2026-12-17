@@ -73,11 +73,11 @@ describe('useCloudSyncStatus (issue #5910)', () => {
     expect(result.current.providers.map((p) => p.kind)).toEqual(['webdav']);
   });
 
-  it('still asks for sign-in when Readest Cloud is the only provider', () => {
+  it('does not ask for sign-in without a file provider', () => {
     const { result } = renderHook(() => useCloudSyncStatus(0));
 
-    expect(result.current.needsSignIn).toBe(true);
-    expect(result.current.label).toBe('Sign in to Sync');
+    expect(result.current.needsSignIn).toBe(false);
+    expect(result.current.label).toBe('Never synced');
   });
 
   it('ignores the native stamp when Readest Cloud is switched off', () => {
@@ -95,7 +95,7 @@ describe('useCloudSyncStatus (issue #5910)', () => {
     expect(result.current.label).toBe('Never synced');
   });
 
-  it('lists both providers with their own timestamps', () => {
+  it('shows WebDAV alone despite a legacy cloud flag', () => {
     mockUser = { id: 'u1' };
     mockSettings = {
       readestCloud: { enabled: true },
@@ -104,7 +104,6 @@ describe('useCloudSyncStatus (issue #5910)', () => {
     const { result } = renderHook(() => useCloudSyncStatus(NOW - 300_000));
 
     expect(result.current.providers).toEqual([
-      expect.objectContaining({ kind: 'readest', lastSyncedAt: NOW - 300_000 }),
       expect.objectContaining({ kind: 'webdav', lastSyncedAt: NOW - 120_000 }),
     ]);
     // The row shows the freshest; the per-provider breakdown is the dialog's job.
@@ -158,7 +157,7 @@ describe('useCloudSyncStatus Hardcover (book scope)', () => {
       },
     }) as never;
 
-  it('is a book-scope provider only, with its own timestamp', () => {
+  it('ignores legacy Hardcover timestamps for both library and book', () => {
     mockSettings = hardcover();
 
     const library = renderHook(() => useCloudSyncStatus(0)).result.current;
@@ -166,16 +165,15 @@ describe('useCloudSyncStatus Hardcover (book scope)', () => {
     expect(library.label).toBe('Never synced');
 
     const book = renderHook(() => useCloudSyncStatus(0, 'book-a')).result.current;
-    expect(book.providers).toEqual([
-      expect.objectContaining({ kind: 'hardcover', name: 'Hardcover', lastSyncedAt: NOW - 60_000 }),
-    ]);
-    expect(book.label).toContain('Synced {{time}}');
+    expect(book.providers).toEqual([]);
+    expect(book.lastSyncedAt).toBe(0);
+    expect(book.label).toBe('Never synced');
   });
 
-  it('is a provider with Auto Sync off, since the row push is a manual sync', () => {
+  it('does not offer manual Hardcover sync when Auto Sync is off', () => {
     mockSettings = hardcover({ autoSync: false });
     const { result } = renderHook(() => useCloudSyncStatus(0, 'book-a'));
-    expect(result.current.providers.map((p) => p.kind)).toEqual(['hardcover']);
+    expect(result.current.providers.map((p) => p.kind)).toEqual([]);
   });
 
   it('is omitted when disconnected or missing a token', () => {
@@ -186,26 +184,28 @@ describe('useCloudSyncStatus Hardcover (book scope)', () => {
     }
   });
 
-  it("reports this book's in-flight and failed pushes, not another book's", () => {
+  it('ignores stale in-flight and failed Hardcover pushes', () => {
     mockSettings = hardcover();
     mockHardcover = { 'book-a': { pending: 1, lastError: null } };
-    expect(renderHook(() => useCloudSyncStatus(0, 'book-a')).result.current.label).toBe('Syncing…');
+    expect(renderHook(() => useCloudSyncStatus(0, 'book-a')).result.current.label).toBe(
+      'Never synced',
+    );
 
     mockHardcover = { 'book-a': { pending: 0, lastError: 'boom' } };
     const a = renderHook(() => useCloudSyncStatus(0, 'book-a')).result.current;
-    expect(a.failed).toBe(true);
-    expect(a.label).toBe('Sync failed');
+    expect(a.failed).toBe(false);
+    expect(a.label).toBe('Never synced');
 
     const b = renderHook(() => useCloudSyncStatus(0, 'book-b')).result.current;
     expect(b.failed).toBe(false);
-    expect(b.label).toContain('Synced {{time}}');
+    expect(b.label).toBe('Never synced');
   });
 
-  it('does not send a signed-out user to login when Hardcover can still sync', () => {
+  it('does not send a signed-out user to login with old Hardcover settings', () => {
     mockSettings = { hardcover: { enabled: true, autoSync: true, accessToken: 'tok' } } as never;
     const { result } = renderHook(() => useCloudSyncStatus(0, 'book-a'));
 
-    expect(result.current.providers.map((p) => p.kind)).toEqual(['readest', 'hardcover']);
+    expect(result.current.providers.map((p) => p.kind)).toEqual([]);
     expect(result.current.needsSignIn).toBe(false);
   });
 });

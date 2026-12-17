@@ -438,41 +438,6 @@ const colorPanelItems = [
   },
 ];
 
-// tts panel items
-const ttsPanelItems = [
-  {
-    id: 'settings.tts.ttsHighlightStyle',
-    labelKey: _('TTS Highlighting'),
-    keywords: ['tts', 'highlight', 'style', 'speech', 'read', 'aloud'],
-    section: 'Highlight',
-  },
-  {
-    id: 'settings.tts.mediaMetadata',
-    labelKey: _('TTS Media Info Update Frequency'),
-    keywords: ['tts', 'media', 'metadata', 'bluetooth', 'notification', 'chapter', 'paragraph'],
-    section: 'TTS',
-  },
-  {
-    id: 'settings.tts.voices',
-    labelKey: _('Voice Library'),
-    keywords: ['tts', 'voice', 'preview', 'default', 'language', 'gender', 'read aloud'],
-    section: 'TTS',
-  },
-  {
-    id: 'settings.tts.customServices',
-    labelKey: _('Custom TTS Services'),
-    keywords: ['tts', 'custom', 'voice', 'api key', 'openai', 'kokoro', 'speech', 'byok'],
-    section: 'TTS',
-  },
-  {
-    id: 'settings.tts.playerStyle',
-    labelKey: _('TTS Player Style'),
-    keywords: ['tts', 'player', 'mini', 'style', 'cover', 'full', 'minimal'],
-    section: 'TTS',
-  },
-];
-
-// control panel items
 const controlPanelItems = [
   {
     id: 'settings.control.scrolledMode',
@@ -680,12 +645,6 @@ const languagePanelItems = [
     section: 'Translation',
   },
   {
-    id: 'settings.language.ttsTextTranslation',
-    labelKey: _('TTS Text'),
-    keywords: ['tts', 'text', 'translation', 'speech', 'read'],
-    section: 'Translation',
-  },
-  {
     id: 'settings.language.quotationMarks',
     labelKey: _('Replace Quotation Marks'),
     keywords: ['quotation', 'marks', 'quotes', 'punctuation', 'cjk'],
@@ -699,65 +658,6 @@ const languagePanelItems = [
   },
 ];
 
-// ai panel items
-const aiPanelItems = [
-  {
-    id: 'settings.ai.enableAssistant',
-    labelKey: _('Enable AI Assistant'),
-    keywords: ['ai', 'assistant', 'enable', 'chatbot', 'llm'],
-    section: 'AI',
-  },
-  {
-    id: 'settings.ai.provider',
-    labelKey: _('AI Provider'),
-    keywords: ['ai', 'provider', 'ollama', 'gateway', 'service'],
-    section: 'AI',
-  },
-  {
-    id: 'settings.ai.ollamaUrl',
-    labelKey: _('Ollama URL'),
-    keywords: ['ollama', 'url', 'server', 'endpoint', 'api'],
-    section: 'Ollama',
-  },
-  {
-    id: 'settings.ai.ollamaModel',
-    labelKey: _('Ollama Model'),
-    keywords: ['ollama', 'model', 'llama', 'mistral', 'gemma'],
-    section: 'Ollama',
-  },
-  {
-    id: 'settings.ai.gatewayApiKey',
-    labelKey: _('API Key'),
-    keywords: ['api', 'key', 'gateway', 'token', 'secret'],
-    section: 'AI Gateway',
-  },
-  {
-    id: 'settings.ai.gatewayModel',
-    labelKey: _('AI Gateway Model'),
-    keywords: ['gateway', 'model', 'openai', 'gpt', 'claude'],
-    section: 'AI Gateway',
-  },
-  {
-    id: 'settings.ai.openrouterApiKey',
-    labelKey: _('OpenRouter API Key'),
-    keywords: ['openrouter', 'api', 'key', 'token', 'secret'],
-    section: 'OpenRouter',
-  },
-  {
-    id: 'settings.ai.openrouterBaseUrl',
-    labelKey: _('OpenRouter Base URL'),
-    keywords: ['openrouter', 'base', 'url', 'endpoint', 'openai', 'compatible'],
-    section: 'OpenRouter',
-  },
-  {
-    id: 'settings.ai.openrouterModel',
-    labelKey: _('OpenRouter Model'),
-    keywords: ['openrouter', 'model', 'claude', 'gpt', 'llama', 'deepseek'],
-    section: 'OpenRouter',
-  },
-];
-
-// custom panel items
 const customPanelItems = [
   {
     id: 'settings.custom.contentCss',
@@ -896,17 +796,17 @@ export const buildCommandRegistry = (options: CommandRegistryOptions): CommandIt
     items.push(createSettingsItem(def, 'Language'));
   }
 
-  // add ai panel items (only in dev, as of now atleast)
-  if (process.env.NODE_ENV !== 'production') {
-    for (const def of aiPanelItems) {
-      items.push(createSettingsItem(def, 'AI'));
-    }
-  }
-
-  // add tts panel items
-  for (const def of ttsPanelItems) {
-    items.push(createSettingsItem(def, 'TTS'));
-  }
+  items.push(
+    createSettingsItem(
+      {
+        id: 'settings.integrations.selectionAI',
+        labelKey: '选文 AI · 配置接口',
+        keywords: ['byok', 'openai', 'api key', 'selection ai', '选文', '翻译', '解释', '总结'],
+        section: 'Integrations',
+      },
+      'Integrations',
+    ),
+  );
 
   // add custom panel items
   for (const def of customPanelItems) {

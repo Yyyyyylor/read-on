@@ -35,8 +35,6 @@ const DockedLookup: React.FC<{
         currentWord={state.currentWord}
         canGoBack={state.canGoBack}
         goBack={state.goBack}
-        onSpeak={state.speakWord}
-        speaking={state.isSpeaking}
         vocabularyLang={state.vocabularyLang}
         manualVocabularyOccurrence={state.manualVocabularyOccurrence}
         dir={dir}

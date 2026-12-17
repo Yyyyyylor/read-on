@@ -2,13 +2,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-/**
- * #7755: opening a Premium cloud-sync row while signed out went to /user,
- * which showed "Loading profile..." for a second before bouncing to /auth.
- * A signed-out reader now goes straight to sign-in; a signed-in free one
- * still gets the plans page.
- */
-
+// Imported accounts must not restore upstream sign-in or provider entry points.
 const push = vi.fn();
 const auth = vi.hoisted(() => ({ user: null as { id: string } | null }));
 
@@ -31,7 +25,6 @@ vi.mock('@/store/settingsStore', () => ({
     setRequestedSubPage: vi.fn(),
   }),
 }));
-vi.mock('@/services/sync/dataFlow/connectors', () => ({ getFlowConnectors: () => [] }));
 vi.mock('@/services/environment', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/services/environment')>()),
   isTauriAppPlatform: () => true,
@@ -50,21 +43,23 @@ afterEach(() => {
   auth.user = null;
 });
 
-describe('IntegrationsPanel premium cloud-sync rows', () => {
-  it.each(premiumRows)('opens sign-in directly for %s when signed out', (title) => {
-    render(<IntegrationsPanel />);
-    fireEvent.click(screen.getByRole('button', { name: title }));
-    expect(push).toHaveBeenCalledTimes(1);
-    expect(push.mock.calls[0]![0]).toMatch(/^\/auth\?redirect=/);
-  });
-
-  it.each(premiumRows)('opens the plans page for %s on a free plan', (title) => {
-    auth.user = { id: 'u1' };
-    render(<IntegrationsPanel />);
-    fireEvent.click(screen.getByRole('button', { name: title }));
-    expect(push).toHaveBeenCalledTimes(1);
-    expect(push.mock.calls[0]![0]).toMatch(/^\/user\?redirect=/);
-  });
+describe('IntegrationsPanel offline access', () => {
+  for (const signedIn of [false, true]) {
+    it.each(
+      premiumRows,
+    )(`checks %s without login redirects (legacy account ${signedIn})`, (title) => {
+      auth.user = signedIn ? { id: 'legacy' } : null;
+      render(<IntegrationsPanel />);
+      const row = screen.queryByRole('button', { name: title });
+      if (title === 'WebDAV') {
+        fireEvent.click(row!);
+        expect(screen.getByText('Server URL')).toBeDefined();
+      } else {
+        expect(row).toBeNull();
+      }
+      expect(push).not.toHaveBeenCalled();
+    });
+  }
 });
 
 it('opens native WebDAV settings while signed out', () => {
@@ -73,4 +68,11 @@ it('opens native WebDAV settings while signed out', () => {
   fireEvent.click(screen.getByRole('button', { name: 'WebDAV' }));
   expect(push).not.toHaveBeenCalled();
   expect(screen.getByText('Server URL')).toBeDefined();
+});
+
+it('keeps the separate SFTP switch unavailable before device qualification', () => {
+  render(<IntegrationsPanel />);
+  const input = screen.getByRole('switch', { name: /SFTP/ }) as HTMLInputElement;
+  expect(input.disabled).toBe(true);
+  expect(input.checked).toBe(false);
 });

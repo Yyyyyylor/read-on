@@ -1,4 +1,5 @@
 // @vitest-environment node
+import * as policy from '@/services/sync/cloudSyncProvider';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 
 const listFilesMock = vi.fn();
@@ -116,136 +117,152 @@ describe('Readest Cloud destination', () => {
     deleteCloudFileMock.mockReset().mockResolvedValue(undefined);
   });
 
-  test("lists only that kind's files, from one listing of the book", async () => {
-    listFilesMock.mockResolvedValue({
-      files: [
-        { file_key: 'u1/Readest/Books/h/tts/a.mp3' },
-        { file_key: 'u1/Readest/Books/h/Title.epub' },
-        { file_key: 'u1/Readest/Books/h/cover.png' },
-      ],
-    });
-    expect(await cloud().list('h', 'tts')).toEqual(new Set(['a.mp3']));
-    expect(listFilesMock).toHaveBeenCalledWith({ bookHash: 'h' });
-  });
-
-  test('declines a book whose file is not in Readest Cloud', async () => {
-    // `uploadedAt` is also set when the book's file is on a file-sync backend
-    // only (#5084), so the listing decides: no book file, no book data.
-    listFilesMock.mockResolvedValue({
-      files: [{ file_key: 'u1/Readest/Books/h/tts/a.mp3' }],
-    });
+  test('closed destination cannot touch storage or create an outbox', async () => {
     expect(await cloud().list('h', 'tts')).toBeNull();
-    listFilesMock.mockResolvedValue({ files: [] });
-    expect(await cloud().list('h', 'tts')).toBeNull();
-  });
-
-  test('a listing error throws instead of reading as an empty folder', async () => {
-    listFilesMock.mockRejectedValue(new Error('List files failed'));
-    await expect(cloud().list('h', 'tts')).rejects.toThrow('List files failed');
-  });
-
-  test('uploads from a Cache outbox file and removes it', async () => {
-    const body = bytes('mp3');
-    await cloud().write('h', 'tts', 'a.mp3', body, 'audio/mpeg');
-    expect(appService.writeFile).toHaveBeenCalledWith(
-      'book-data-outbox/h-tts-a.mp3',
-      'Cache',
-      body,
-    );
-    expect(appService.uploadFileToCloud).toHaveBeenCalledWith(
-      'book-data-outbox/h-tts-a.mp3',
-      'Readest/Books/h/tts/a.mp3',
-      'Cache',
-      expect.any(Function),
-      'h',
-    );
-    expect(calls).toEqual([
-      'writeFile:Cache:book-data-outbox/h-tts-a.mp3',
-      'upload:book-data-outbox/h-tts-a.mp3->Readest/Books/h/tts/a.mp3',
-      'deleteFile:Cache:book-data-outbox/h-tts-a.mp3',
-    ]);
-  });
-
-  test('a failed upload drops the row it reserved, so the file is not listed', async () => {
-    // The upload route records the row before the bytes land: left in place,
-    // a sidecar would be listed as present with nothing behind it.
-    appService.uploadFileToCloud.mockRejectedValueOnce(new Error('Network error'));
-    await expect(
-      cloud().write('h', 'tts', 'a.json', bytes('{}'), 'application/json'),
-    ).rejects.toThrow('Network error');
-    expect(deleteCloudFileMock).toHaveBeenCalledWith('Readest/Books/h/tts/a.json');
-  });
-
-  test('an upload cut off midway is not listed until it is sent again (#8410)', async () => {
-    // The app closes during the upload: its row is in place, its bytes never
-    // land, and the cleanup after a failed upload never runs.
-    appService.uploadFileToCloud.mockReturnValueOnce(new Promise(() => {}));
-    void cloud().write('h', 'tts', 'a.json', bytes('{}'), 'application/json');
-    await vi.waitFor(() => expect(appService.uploadFileToCloud).toHaveBeenCalled());
-    listed('a.mp3', 'a.json');
-
-    expect(await cloud().list('h', 'tts')).toEqual(new Set(['a.mp3']));
+    expect(await cloud().read('h', 'tts', 'a.json')).toBeNull();
     await cloud().write('h', 'tts', 'a.json', bytes('{}'), 'application/json');
-    expect(await cloud().list('h', 'tts')).toEqual(new Set(['a.mp3', 'a.json']));
-  });
-
-  test('a failed upload whose row could not be dropped is not listed', async () => {
-    // The network that failed the upload fails its cleanup too.
-    appService.uploadFileToCloud.mockRejectedValueOnce(new Error('Network error'));
-    await expect(
-      cloud().write('h', 'tts', 'a.json', bytes('{}'), 'application/json'),
-    ).rejects.toThrow('Network error');
-    listed('a.mp3', 'a.json');
-    expect(await cloud().list('h', 'tts')).toEqual(new Set(['a.mp3']));
-  });
-
-  test('the outbox file of a failed upload whose row is gone is removed', async () => {
-    appService.uploadFileToCloud.mockRejectedValueOnce(new Error('Insufficient storage quota'));
-    await expect(cloud().write('h', 'tts', 'a.mp3', bytes('mp3'), 'audio/mpeg')).rejects.toThrow(
-      'Insufficient storage quota',
-    );
-    listed();
-    expect(await cloud().list('h', 'tts')).toEqual(new Set());
+    expect(listFilesMock).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
     expect(cache.size).toBe(0);
   });
+  describe('legacy outbox with an in-memory storage adapter', () => {
+    // This suite exercises the retained algorithm against the in-memory client.
+    // The actual application policy is tested separately, without this spy.
+    beforeEach(() => {
+      const channel = vi.spyOn(policy, 'isReadestCloudEnabled').mockReturnValue(true);
+      return () => channel.mockRestore();
+    });
+    test("lists only that kind's files, from one listing of the book", async () => {
+      listFilesMock.mockResolvedValue({
+        files: [
+          { file_key: 'u1/Readest/Books/h/tts/a.mp3' },
+          { file_key: 'u1/Readest/Books/h/Title.epub' },
+          { file_key: 'u1/Readest/Books/h/cover.png' },
+        ],
+      });
+      expect(await cloud().list('h', 'tts')).toEqual(new Set(['a.mp3']));
+      expect(listFilesMock).toHaveBeenCalledWith({ bookHash: 'h' });
+    });
 
-  test("another book's or kind's unfinished upload leaves this listing alone", async () => {
-    // Names are only unique within a book's kind folder: X-Ray's Clear
-    // marker, `<generation>.json`, is the same name in every book.
-    appService.uploadFileToCloud
-      .mockRejectedValueOnce(new Error('Network error'))
-      .mockRejectedValueOnce(new Error('Network error'));
-    await cloud()
-      .write('g', 'tts', 'a.json', bytes('{}'), 'application/json')
-      .catch(() => {});
-    await cloud()
-      .write('h', 'xray', 'a.json', bytes('{}'), 'application/json')
-      .catch(() => {});
-    listed('a.json');
-    expect(await cloud().list('h', 'tts')).toEqual(new Set(['a.json']));
-    expect(cache.size).toBe(2);
-  });
+    test('declines a book whose file is not in Readest Cloud', async () => {
+      // `uploadedAt` is also set when the book's file is on a file-sync backend
+      // only (#5084), so the listing decides: no book file, no book data.
+      listFilesMock.mockResolvedValue({
+        files: [{ file_key: 'u1/Readest/Books/h/tts/a.mp3' }],
+      });
+      expect(await cloud().list('h', 'tts')).toBeNull();
+      listFilesMock.mockResolvedValue({ files: [] });
+      expect(await cloud().list('h', 'tts')).toBeNull();
+    });
 
-  test('a successful upload deletes nothing in the cloud', async () => {
-    await cloud().write('h', 'tts', 'a.mp3', bytes('mp3'), 'audio/mpeg');
-    expect(deleteCloudFileMock).not.toHaveBeenCalled();
-  });
+    test('a listing error throws instead of reading as an empty folder', async () => {
+      listFilesMock.mockRejectedValue(new Error('List files failed'));
+      await expect(cloud().list('h', 'tts')).rejects.toThrow('List files failed');
+    });
 
-  test('reads through a Cache inbox file', async () => {
-    const out = await cloud().read('h', 'tts', 'a.mp3');
-    expect(downloadFileMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        cfp: 'Readest/Books/h/tts/a.mp3',
-        dst: '/Cache/book-data-inbox/a.mp3',
-      }),
-    );
-    expect(appService.readFile).toHaveBeenCalledWith('book-data-inbox/a.mp3', 'Cache', 'binary');
-    expect(new TextDecoder().decode(out!)).toBe('remote');
-    expect(calls).toContain('deleteFile:Cache:book-data-inbox/a.mp3');
-  });
+    test('uploads from a Cache outbox file and removes it', async () => {
+      const body = bytes('mp3');
+      await cloud().write('h', 'tts', 'a.mp3', body, 'audio/mpeg');
+      expect(appService.writeFile).toHaveBeenCalledWith(
+        'book-data-outbox/h-tts-a.mp3',
+        'Cache',
+        body,
+      );
+      expect(appService.uploadFileToCloud).toHaveBeenCalledWith(
+        'book-data-outbox/h-tts-a.mp3',
+        'Readest/Books/h/tts/a.mp3',
+        'Cache',
+        expect.any(Function),
+        'h',
+      );
+      expect(calls).toEqual([
+        'writeFile:Cache:book-data-outbox/h-tts-a.mp3',
+        'upload:book-data-outbox/h-tts-a.mp3->Readest/Books/h/tts/a.mp3',
+        'deleteFile:Cache:book-data-outbox/h-tts-a.mp3',
+      ]);
+    });
 
-  test('read returns null when the download fails', async () => {
-    downloadFileMock.mockRejectedValue(new Error('404'));
-    expect(await cloud().read('h', 'tts', 'a.mp3')).toBeNull();
+    test('a failed upload drops the row it reserved, so the file is not listed', async () => {
+      // The upload route records the row before the bytes land: left in place,
+      // a sidecar would be listed as present with nothing behind it.
+      appService.uploadFileToCloud.mockRejectedValueOnce(new Error('Network error'));
+      await expect(
+        cloud().write('h', 'tts', 'a.json', bytes('{}'), 'application/json'),
+      ).rejects.toThrow('Network error');
+      expect(deleteCloudFileMock).toHaveBeenCalledWith('Readest/Books/h/tts/a.json');
+    });
+
+    test('an upload cut off midway is not listed until it is sent again (#8410)', async () => {
+      // The app closes during the upload: its row is in place, its bytes never
+      // land, and the cleanup after a failed upload never runs.
+      appService.uploadFileToCloud.mockReturnValueOnce(new Promise(() => {}));
+      void cloud().write('h', 'tts', 'a.json', bytes('{}'), 'application/json');
+      await vi.waitFor(() => expect(appService.uploadFileToCloud).toHaveBeenCalled());
+      listed('a.mp3', 'a.json');
+
+      expect(await cloud().list('h', 'tts')).toEqual(new Set(['a.mp3']));
+      await cloud().write('h', 'tts', 'a.json', bytes('{}'), 'application/json');
+      expect(await cloud().list('h', 'tts')).toEqual(new Set(['a.mp3', 'a.json']));
+    });
+
+    test('a failed upload whose row could not be dropped is not listed', async () => {
+      // The network that failed the upload fails its cleanup too.
+      appService.uploadFileToCloud.mockRejectedValueOnce(new Error('Network error'));
+      await expect(
+        cloud().write('h', 'tts', 'a.json', bytes('{}'), 'application/json'),
+      ).rejects.toThrow('Network error');
+      listed('a.mp3', 'a.json');
+      expect(await cloud().list('h', 'tts')).toEqual(new Set(['a.mp3']));
+    });
+
+    test('the outbox file of a failed upload whose row is gone is removed', async () => {
+      appService.uploadFileToCloud.mockRejectedValueOnce(new Error('Insufficient storage quota'));
+      await expect(cloud().write('h', 'tts', 'a.mp3', bytes('mp3'), 'audio/mpeg')).rejects.toThrow(
+        'Insufficient storage quota',
+      );
+      listed();
+      expect(await cloud().list('h', 'tts')).toEqual(new Set());
+      expect(cache.size).toBe(0);
+    });
+
+    test("another book's or kind's unfinished upload leaves this listing alone", async () => {
+      // Names are only unique within a book's kind folder: X-Ray's Clear
+      // marker, `<generation>.json`, is the same name in every book.
+      appService.uploadFileToCloud
+        .mockRejectedValueOnce(new Error('Network error'))
+        .mockRejectedValueOnce(new Error('Network error'));
+      await cloud()
+        .write('g', 'tts', 'a.json', bytes('{}'), 'application/json')
+        .catch(() => {});
+      await cloud()
+        .write('h', 'xray', 'a.json', bytes('{}'), 'application/json')
+        .catch(() => {});
+      listed('a.json');
+      expect(await cloud().list('h', 'tts')).toEqual(new Set(['a.json']));
+      expect(cache.size).toBe(2);
+    });
+
+    test('a successful upload deletes nothing in the cloud', async () => {
+      await cloud().write('h', 'tts', 'a.mp3', bytes('mp3'), 'audio/mpeg');
+      expect(deleteCloudFileMock).not.toHaveBeenCalled();
+    });
+
+    test('reads through a Cache inbox file', async () => {
+      const out = await cloud().read('h', 'tts', 'a.mp3');
+      expect(downloadFileMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          cfp: 'Readest/Books/h/tts/a.mp3',
+          dst: '/Cache/book-data-inbox/a.mp3',
+        }),
+      );
+      expect(appService.readFile).toHaveBeenCalledWith('book-data-inbox/a.mp3', 'Cache', 'binary');
+      expect(new TextDecoder().decode(out!)).toBe('remote');
+      expect(calls).toContain('deleteFile:Cache:book-data-inbox/a.mp3');
+    });
+
+    test('read returns null when the download fails', async () => {
+      downloadFileMock.mockRejectedValue(new Error('404'));
+      expect(await cloud().read('h', 'tts', 'a.mp3')).toBeNull();
+    });
   });
 });

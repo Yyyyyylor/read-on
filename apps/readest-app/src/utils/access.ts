@@ -7,7 +7,7 @@ import {
   DEFAULT_STORAGE_QUOTA,
   FREE_PLAN_DEVICE_LIMIT,
 } from '@/services/constants';
-import { isWebAppPlatform } from '@/services/environment';
+
 import { getDailyUsage } from '@/services/translators/dailyUsage';
 import { getRuntimeConfig } from '@/services/runtimeConfig';
 
@@ -129,7 +129,8 @@ export const isAbsOfflineAllowed = (plan: UserPlan, customizationPurchased: bool
  * CSV export stays free. Client-side gate, like the TTS cache. Flipping it off
  * ungates every plan.
  */
-export const ANKI_REQUIRES_PREMIUM = true;
+// Local file export and AnkiDroid use no Readest service. OS access is still required.
+export const ANKI_REQUIRES_PREMIUM = false;
 
 export const isAnkiAllowed = (plan: UserPlan, customizationPurchased: boolean): boolean =>
   !ANKI_REQUIRES_PREMIUM || isCustomizationAllowed(plan, customizationPurchased);
@@ -209,23 +210,10 @@ export const getDeviceLimit = (token: string): number | null =>
     ? null
     : FREE_PLAN_DEVICE_LIMIT;
 
-/**
- * Custom translators (the user's own OpenAI-compatible LLM or DeepL key) are a
- * premium feature. Requests go straight from the device, so this is a
- * client-side gate, like the TTS cache. It reads the session token directly so
- * a reader window never sees a premium user as free while the plan loads.
- */
-export const isCustomTranslatorAllowed = (token: string | null | undefined): boolean =>
-  token
-    ? isCustomizationAllowed(getUserProfilePlan(token), getCustomizationPurchased(token))
-    : isSelfHosted();
+// Custom translation endpoints belong to this device and require no Readest account.
+export const isCustomTranslatorAllowed = (_token: string | null | undefined): boolean => true;
 
-/**
- * Custom TTS services (the user's own OpenAI-compatible speech endpoint) are
- * premium on the same terms as custom translators: requests go straight from
- * the device, so this is a client-side gate.
- */
-export const isCustomTTSAllowed = isCustomTranslatorAllowed;
+export const isCustomTTSAllowed = (_token: string | null | undefined) => false;
 
 export const STORAGE_QUOTA_GRACE_BYTES = 10 * 1024 * 1024; // 10 MB grace
 
@@ -299,34 +287,10 @@ export const getDailyTranslationPlanData = (token: string) => {
   };
 };
 
-export const getAccessToken = async (): Promise<string | null> => {
-  // In browser context there might be two instances of supabase one in the app route
-  // and the other in the pages route, and they might have different sessions
-  // making the access token invalid for API calls. In that case we should use localStorage.
-  if (isWebAppPlatform()) {
-    return localStorage.getItem('token') ?? null;
-  }
-  const { data } = await supabase.auth.getSession();
-  return data?.session?.access_token ?? null;
-};
-
-/**
- * The token of the account the app shows as signed in, for the plan claims of
- * client-side premium gates (the same token `useAuth()` hands the translator
- * popup). AuthContext keeps it through offline spells and login-server
- * outages, while {@link getAccessToken} returns null once the session expires
- * and can't refresh (#7827). It may be expired, so never send it to a server.
- */
-export const getSignedInToken = (): string | null => localStorage.getItem('token');
-
-export const getUserID = async (): Promise<string | null> => {
-  if (isWebAppPlatform()) {
-    const user = localStorage.getItem('user') ?? '{}';
-    return JSON.parse(user).id ?? null;
-  }
-  const { data } = await supabase.auth.getSession();
-  return data?.session?.user?.id ?? null;
-};
+// Never adopt account credentials from old WebView storage.
+export const getAccessToken = async (): Promise<string | null> => null;
+export const getSignedInToken = (): string | null => null;
+export const getUserID = async (): Promise<string | null> => null;
 
 export const validateUserAndToken = async (authHeader: string | null | undefined) => {
   if (!authHeader) return {};

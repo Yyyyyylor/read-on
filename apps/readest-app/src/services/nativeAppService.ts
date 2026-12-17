@@ -55,7 +55,6 @@ import {
   saveImageToGallery,
 } from '@/utils/bridge';
 import { galleryFileName } from '@/utils/image';
-import { copyFiles } from '@/utils/files';
 import { detectViewTransitionGroup, detectViewTransitionsAPI } from '@/utils/viewTransition';
 import { useLibraryStore } from '@/store/libraryStore';
 
@@ -509,7 +508,7 @@ export const nativeFileSystem: FileSystem = {
       }
     }
   },
-  async readDir(path: string, base: BaseDir, extensions?: string[]) {
+  async readDir(path: string, base: BaseDir, extensions?: string[], strict = false) {
     const { fp, baseDir } = this.resolvePath(path, base);
 
     const getRelativePath = (filePath: string, basePath: string): string => {
@@ -528,7 +527,8 @@ export const nativeFileSystem: FileSystem = {
     // covers and metadata sidecars of a Calibre-style folder) are neither
     // stat'ed nor serialized over IPC. The JS fallback below ignores the
     // filter — callers that pass it must still tolerate extra entries.
-    if (!baseDir || baseDir === 0) {
+    // The fast scanner skips unreadable entries. Migration needs a complete list.
+    if (!strict && (!baseDir || baseDir === 0)) {
       try {
         const files = await invoke<{ path: string; size: number }[]>('read_dir', {
           path: fp,
@@ -555,13 +555,16 @@ export const nativeFileSystem: FileSystem = {
       fileList: FileItem[],
     ) => {
       for (const entry of entries) {
+        if (strict && (entry.isSymlink || (!entry.isDirectory && !entry.isFile)))
+          throw new Error('Unsupported directory entry');
         if (entry.isDirectory) {
           const dir = await join(parent, entry.name);
           const relativeDir = relative ? await join(relative, entry.name) : entry.name;
           try {
             const entries = await readDir(dir, baseDir ? { baseDir } : undefined);
             await readDirRecursively(dir, relativeDir, entries, fileList);
-          } catch {
+          } catch (error) {
+            if (strict) throw error;
             console.warn(`Skipping unreadable dir: ${dir}`);
           }
         } else {
@@ -570,7 +573,10 @@ export const nativeFileSystem: FileSystem = {
           const opts = baseDir ? { baseDir } : undefined;
           const fileSize = await stat(filePath, opts)
             .then((info) => info.size)
-            .catch(() => 0);
+            .catch((error) => {
+              if (strict) throw error;
+              return 0;
+            });
           fileList.push({
             path: relativePath,
             size: fileSize,
@@ -581,7 +587,19 @@ export const nativeFileSystem: FileSystem = {
     await readDirRecursively(fp, '', entries, fileList);
     return fileList;
   },
-  async exists(path: string, base: BaseDir) {
+  async exists(path: string, base: BaseDir, strict = false) {
+    // Tauri exists uses Path::exists, which masks permission errors. stat
+    // preserves the OS error. Only file/path not found means a fresh book.
+    if (strict) {
+      try {
+        await this.stats(path, base);
+        return true;
+      } catch (error) {
+        const code = /\(os error (\d+)\)$/.exec(String(error))?.[1];
+        if (code === '2' || (OS_TYPE === 'windows' && code === '3')) return false;
+        throw error;
+      }
+    }
     const { fp, baseDir } = this.resolvePath(path, base);
 
     try {
@@ -626,6 +644,8 @@ export class NativeAppService extends BaseAppService {
   override hasHaptics = OS_TYPE === 'ios' || OS_TYPE === 'android';
   override hasUpdater =
     OS_TYPE !== 'ios' &&
+    OS_TYPE !== 'windows' &&
+    OS_TYPE !== 'android' &&
     !process.env['NEXT_PUBLIC_DISABLE_UPDATER'] &&
     !window.__READEST_UPDATER_DISABLED;
   // orientation lock is not supported on iPad
@@ -682,7 +702,7 @@ export class NativeAppService extends BaseAppService {
     // Flatpak, or a Linux deb/rpm/pacman install that Tauri can't self-update). The
     // command is the reliable source of truth; the `__READEST_UPDATER_DISABLED`
     // init-script global isn't dependable on every Linux/WebKitGTK setup (#4874).
-    if (this.isDesktopApp) {
+    if (this.isDesktopApp && this.hasUpdater) {
       try {
         const updaterDisabled = await invoke<boolean>('is_updater_disabled');
         this.hasUpdater = this.hasUpdater && !updaterDisabled;
@@ -835,14 +855,6 @@ export class NativeAppService extends BaseAppService {
       const lastMigrationVersion = settings.migrationVersion || 0;
 
       await super.runMigrations(lastMigrationVersion, settings);
-
-      if (lastMigrationVersion < 20251029) {
-        try {
-          await this.migrate20251029();
-        } catch (error) {
-          console.error('Error migrating to version 20251029:', error);
-        }
-      }
 
       if (lastMigrationVersion < this.CURRENT_MIGRATION_VERSION) {
         await this.saveSettings({
@@ -1080,7 +1092,7 @@ export class NativeAppService extends BaseAppService {
         srcPath,
         fileName: galleryName,
         mimeType,
-        albumName: 'Readest',
+        albumName: 'Read On',
       });
       if (!res.success) {
         // The plugin returns the MediaStore exception here. Dropping it left an
@@ -1120,27 +1132,5 @@ export class NativeAppService extends BaseAppService {
 
   override async installDatabase(path: string, base: BaseDir, source: File): Promise<void> {
     await this.writeFile(path, base, source);
-  }
-
-  async migrate20251029() {
-    console.log('Running migration 20251029 to update paths in Images dir...');
-    const rootPath = await this.resolveFilePath('..', 'Data');
-    const newDir = await this.fs.getPrefix('Images');
-    const oldDir = await join(rootPath, 'Images', 'Readest', 'Images');
-    const dirToDelete = await join(rootPath, 'Images', 'Readest');
-
-    // Skip silently on fresh installs that never had the legacy layout.
-    // copyFiles / deleteDir would otherwise throw `os error 2` when the
-    // old directory does not exist, which is harmless but noisy.
-    if (!(await this.fs.exists(oldDir, 'None'))) {
-      console.log('Migration 20251029: legacy Images/Readest/Images not found, skipping.');
-      return;
-    }
-
-    await copyFiles(this, oldDir, newDir);
-
-    if (await this.fs.exists(dirToDelete, 'None')) {
-      await this.deleteDir(dirToDelete, 'None', true);
-    }
   }
 }

@@ -1,12 +1,17 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const loadStorageKey = async (url?: string) => {
+const checkOffline = async (url?: string) => {
   vi.resetModules();
   if (url) vi.stubEnv('SUPABASE_URL', url);
   vi.stubEnv('SUPABASE_ANON_KEY', 'anon-key');
   const { supabase } = await import('@/utils/supabase');
-  return (supabase.auth as unknown as { storageKey: string }).storageKey;
+  expect(supabase.auth).toMatchObject({
+    persistSession: false,
+    autoRefreshToken: false,
+    detectSessionInUrl: false,
+  });
+  expect((await supabase.auth.getSession()).data.session).toBeNull();
 };
 
 describe('supabase session storage key', () => {
@@ -24,11 +29,11 @@ describe('supabase session storage key', () => {
     'https://readest.supabase.co',
     'https://vbsyxfusjjqdxkjqlysc.supabase.co',
     'https://auth.readest.com',
-  ])('keeps the original session key for Readest Cloud at %s', async (url) => {
-    expect(await loadStorageKey(url)).toBe('sb-readest-auth-token');
+  ])('disables session persistence for Readest Cloud at %s', async (url) => {
+    await checkOffline(url);
   });
 
-  it('keeps the host-derived key for a self-hosted instance', async () => {
-    expect(await loadStorageKey('http://localhost:54321')).toBe('sb-localhost-auth-token');
+  it('disables session persistence for a self-hosted instance', async () => {
+    await checkOffline('http://localhost:54321');
   });
 });

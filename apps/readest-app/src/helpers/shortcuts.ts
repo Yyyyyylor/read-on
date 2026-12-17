@@ -1,5 +1,5 @@
 import { stubTranslation as _ } from '@/utils/misc';
-import { filterPlatformKeys, MEDIA_HIGHLIGHT_KEY, normalizeShortcut } from '@/utils/shortcutKeys';
+import { filterPlatformKeys, normalizeShortcut } from '@/utils/shortcutKeys';
 
 export type ShortcutEntry = {
   keys: string[];
@@ -47,46 +47,6 @@ const DEFAULT_SHORTCUTS = {
     keys: ['ctrl+b', 'cmd+b'],
     description: _('Toggle Bookmark'),
     section: 'General',
-  },
-  onToggleTTS: {
-    keys: ['t'],
-    description: _('Toggle Text to Speech'),
-    section: 'Text to Speech',
-  },
-  onTTSPlayPause: {
-    keys: [' '],
-    description: _('Play / Pause TTS'),
-    section: 'Text to Speech',
-  },
-  onTTSGoNextSentence: {
-    keys: ['ctrl+]', 'cmd+]'],
-    description: _('Next Sentence'),
-    section: 'Text to Speech',
-  },
-  onTTSGoPreviousSentence: {
-    keys: ['ctrl+[', 'cmd+['],
-    description: _('Previous Sentence'),
-    section: 'Text to Speech',
-  },
-  onTTSGoNextParagraph: {
-    keys: ['ctrl+shift+}', 'cmd+shift+}'],
-    description: _('Next Paragraph'),
-    section: 'Text to Speech',
-  },
-  onTTSGoPreviousParagraph: {
-    keys: ['ctrl+shift+{', 'cmd+shift+{'],
-    description: _('Previous Paragraph'),
-    section: 'Text to Speech',
-  },
-  onTTSHighlightSentence: {
-    keys: ['shift+m', MEDIA_HIGHLIGHT_KEY],
-    description: _('Highlight Current Sentence'),
-    section: 'Text to Speech',
-  },
-  onTTSHighlightParagraph: {
-    keys: [],
-    description: _('Highlight Current Paragraph'),
-    section: 'Text to Speech',
   },
   onToggleParagraphMode: {
     keys: ['shift+p'],
@@ -156,11 +116,6 @@ const DEFAULT_SHORTCUTS = {
   onDictionarySelection: {
     keys: ['ctrl+d', 'cmd+d'],
     description: _('Dictionary Lookup'),
-    section: 'Selection',
-  },
-  onReadAloudSelection: {
-    keys: ['ctrl+r', 'cmd+r'],
-    description: _('Read Aloud Selection'),
     section: 'Selection',
   },
   onProofreadSelection: {

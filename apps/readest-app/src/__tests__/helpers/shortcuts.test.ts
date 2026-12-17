@@ -27,40 +27,6 @@ describe('Shortcut entry structure', () => {
   });
 });
 
-describe('TTS play/pause shortcut', () => {
-  it('should have onTTSPlayPause shortcut with space', async () => {
-    const shortcuts = await getDefaults();
-    expect(shortcuts.onTTSPlayPause.keys).toEqual([' ']);
-  });
-
-  it('should also have space in onGoRight as fallback', async () => {
-    const shortcuts = await getDefaults();
-    expect(shortcuts.onGoRight.keys).toContain(' ');
-  });
-});
-
-describe('TTS navigation shortcuts', () => {
-  it('should have onTTSGoNextSentence shortcut with ctrl+] and cmd+]', async () => {
-    const shortcuts = await getDefaults();
-    expect(shortcuts.onTTSGoNextSentence.keys).toEqual(['ctrl+]', 'cmd+]']);
-  });
-
-  it('should have onTTSGoPreviousSentence shortcut with ctrl+[ and cmd+[', async () => {
-    const shortcuts = await getDefaults();
-    expect(shortcuts.onTTSGoPreviousSentence.keys).toEqual(['ctrl+[', 'cmd+[']);
-  });
-
-  it('should have onTTSGoNextParagraph shortcut with ctrl+shift+} and cmd+shift+}', async () => {
-    const shortcuts = await getDefaults();
-    expect(shortcuts.onTTSGoNextParagraph.keys).toEqual(['ctrl+shift+}', 'cmd+shift+}']);
-  });
-
-  it('should have onTTSGoPreviousParagraph shortcut with ctrl+shift+{ and cmd+shift+{', async () => {
-    const shortcuts = await getDefaults();
-    expect(shortcuts.onTTSGoPreviousParagraph.keys).toEqual(['ctrl+shift+{', 'cmd+shift+{']);
-  });
-});
-
 describe('Book start/end shortcuts (#5660)', () => {
   it('binds Home to the start of the book and End to the end of the book', async () => {
     const shortcuts = await getDefaults();
@@ -323,13 +289,6 @@ describe('Default bindings that always fire', () => {
     'onToggleAutoScroll',
     'onOpenFontLayoutSettings',
     'onShowSearchBar',
-    'onToggleTTS',
-    'onTTSGoNextSentence',
-    'onTTSGoPreviousSentence',
-    'onTTSGoNextParagraph',
-    'onTTSGoPreviousParagraph',
-    'onTTSHighlightSentence',
-    'onTTSHighlightParagraph',
     'onReloadPage',
     'onGoLeft',
     'onGoRight',

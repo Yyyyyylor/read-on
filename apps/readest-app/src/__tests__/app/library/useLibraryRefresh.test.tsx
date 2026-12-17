@@ -87,85 +87,12 @@ for (const [stage, fullRefresh] of [false, true].entries()) {
       expect(h.pull).toHaveBeenCalledWith(fullRefresh, true);
     });
 
-    it('prompts for sign-in when the only file backend is paused by the plan gate', async () => {
-      setCachedUserPlan('free');
-      const settings = useSettingsStore.getState().settings;
-      useSettingsStore.setState({
-        settings: { ...settings, webdav: { ...settings.webdav, enabled: true } },
-      });
+    it('stays local without account, ignores old playback servers and still checks OPDS', async () => {
       await refresh();
-      expect(h.login).toHaveBeenCalledWith(h.router);
-      expect(h.pull).not.toHaveBeenCalled();
-    });
-
-    it('refreshes OPDS even when a configured file backend is paused', async () => {
-      setCachedUserPlan('free');
-      const settings = useSettingsStore.getState().settings;
-      useSettingsStore.setState({
-        settings: {
-          ...settings,
-          webdav: { ...settings.webdav, enabled: true },
-          opdsCatalogs: [
-            { id: 'opds', name: 'Books', url: 'https://books.example/opds', autoDownload: true },
-          ],
-        },
-      });
-      await refresh();
-      expect(h.login).not.toHaveBeenCalled();
-      expect(h.opds).toHaveBeenCalledWith(true);
-    });
-
-    it('refreshes Audiobookshelf without a Readest account', async () => {
-      useSettingsStore.getState().settings.absServers = [
-        { id: 'abs', name: 'Audio', url: 'https://audio.example' },
-      ];
-      await refresh();
-      expect(h.login).not.toHaveBeenCalled();
-      expect(h.abs).toHaveBeenCalledOnce();
-    });
-
-    it('prompts for sign-in when no external sources are configured', async () => {
-      await refresh();
-      expect(h.login).toHaveBeenCalledWith(h.router);
-      expect(h.pull).not.toHaveBeenCalled();
-      expect(h.opds).not.toHaveBeenCalled();
-      expect(h.abs).not.toHaveBeenCalled();
-    });
-
-    it('ignores disabled and deleted sources when deciding whether to prompt', async () => {
-      useSettingsStore.getState().settings.opdsCatalogs = [
-        { id: 'off', name: 'Off', url: 'https://books.example', disabled: true },
-        { id: 'gone', name: 'Gone', url: 'https://books.example', deletedAt: 1 },
-      ];
-      useSettingsStore.getState().settings.absServers = [
-        { id: 'off', name: 'Off', url: 'https://audio.example', disabled: true },
-        { id: 'gone', name: 'Gone', url: 'https://audio.example', deletedAt: 1 },
-      ];
-      await refresh();
-      expect(h.login).toHaveBeenCalledOnce();
-    });
-
-    it('keeps signed-in cloud refresh and waits for source checks to finish', async () => {
-      h.user = { id: 'test-user' };
-      let finishOPDS!: () => void;
-      h.opds.mockImplementationOnce(
-        () =>
-          new Promise<void>((resolve) => {
-            finishOPDS = resolve;
-          }),
-      );
-      renderHook(() => useLibraryRefresh({ current: null }, h.pull));
-      let completed = false;
-      const pending = h.stages[stage]!().then(() => {
-        completed = true;
-      });
-      await vi.waitFor(() => expect(h.opds).toHaveBeenCalledWith(true));
-      expect(completed).toBe(false);
-      finishOPDS();
-      await pending;
       expect(h.login).not.toHaveBeenCalled();
       expect(h.pull).toHaveBeenCalledWith(fullRefresh, true);
-      expect(h.abs).toHaveBeenCalledOnce();
+      expect(h.opds).toHaveBeenCalledWith(true);
+      expect(h.abs).not.toHaveBeenCalled();
     });
   });
 }

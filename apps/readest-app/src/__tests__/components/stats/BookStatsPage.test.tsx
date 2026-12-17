@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import ReadingStatsDialog, {
+  setReadingStatsDialogVisible,
+} from '@/components/stats/ReadingStatsDialog';
 import type { BookStats, PageStatEvent } from '@/types/statistics';
 import { eventDispatcher } from '@/utils/event';
 
@@ -105,9 +108,6 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 const renderDialog = async () => {
-  const { default: ReadingStatsDialog, setReadingStatsDialogVisible } = await import(
-    '@/components/stats/ReadingStatsDialog'
-  );
   render(<ReadingStatsDialog />);
   return setReadingStatsDialogVisible;
 };

@@ -14,7 +14,6 @@ import { openExternalUrl } from '@/utils/open';
 import { getBookGoodreadsQuery, getGoodreadsSearchUrl } from '@/utils/goodreads';
 import { getOSPlatform } from '@/utils/misc';
 import { getBookPageCount, getSeriesIndex } from '@/utils/book';
-import { isAudiobook } from '@/utils/audiobook';
 import { throttle } from '@/utils/throttle';
 import { LibraryCoverFitType, LibraryViewModeType } from '@/types/settings';
 import { FILE_REVEAL_LABELS, FILE_REVEAL_PLATFORMS } from '@/utils/os';
@@ -26,6 +25,7 @@ import {
 } from '@/app/library/utils/libraryUtils';
 import { isTauriAppPlatform } from '@/services/environment';
 import { isLocalSendEnabled } from '@/services/localsend/devicePrefs';
+import { getActiveFileSyncBackends } from '@/services/sync/cloudSyncProvider';
 import BookItem from './BookItem';
 import GroupItem from './GroupItem';
 import BookContextMenuPopup, { type BookContextMenuItem } from './BookContextMenuPopup';
@@ -205,7 +205,8 @@ const BookshelfItem: React.FC<BookshelfItemProps> = ({
     // in a single Menu.new({ items }) call. Appending items one-by-one with
     // un-awaited Menu.append() promises races on the Tauri IPC boundary and
     // shuffles the order on every open (issue #4389).
-    const itemOptions: Record<BookContextMenuItemId, BookContextMenuItem> = {
+    const hasFileSync = getActiveFileSyncBackends(settings).length > 0;
+    const itemOptions: Partial<Record<BookContextMenuItemId, BookContextMenuItem>> = {
       select: {
         text: itemSelected ? _('Deselect Book') : _('Select Book'),
         action: async () => {
@@ -278,27 +279,6 @@ const BookshelfItem: React.FC<BookshelfItemProps> = ({
           handleBookUpload(book);
         },
       },
-      share: {
-        text: _('Share Book'),
-        action: async () => {
-          // Bookshelf.tsx hosts the dialog; we dispatch and let it route
-          // unauthenticated users into the login flow first.
-          eventDispatcher.dispatch('show-share-dialog', { book });
-        },
-      },
-      offlineDownload: {
-        text: _('Download for Offline'),
-        action: async () => {
-          // The library page owns the premium gate (useAbsOfflineDownload).
-          eventDispatcher.dispatch('abs-offline-download', { book });
-        },
-      },
-      offlineRemove: {
-        text: _('Remove Offline Download'),
-        action: async () => {
-          eventDispatcher.dispatch('abs-offline-remove', { book });
-        },
-      },
       sendNearby: {
         text: _('Send to Nearby Device'),
         action: async () => {
@@ -315,8 +295,11 @@ const BookshelfItem: React.FC<BookshelfItemProps> = ({
     };
     return getBookContextMenuItemIds(book, {
       localSend: isTauriAppPlatform() && isLocalSendEnabled(),
-      absOffline: isTauriAppPlatform(),
-    }).map((id) => itemOptions[id]);
+      absOffline: false,
+    })
+      .filter((id) => id !== 'share' && (id !== 'upload' || hasFileSync))
+      .map((id) => itemOptions[id])
+      .filter((menuItem): menuItem is BookContextMenuItem => !!menuItem);
   };
 
   const buildGroupMenuItems = (group: BooksGroup): BookContextMenuItem[] => {
@@ -392,7 +375,7 @@ const BookshelfItem: React.FC<BookshelfItemProps> = ({
       cachedMenuRef.current = null;
       if (cached) releaseMenu(cached);
     };
-  }, [item, itemSelected, isSelectMode, settings.localBooksDir, _]);
+  }, [item, itemSelected, isSelectMode, settings, _]);
 
   const handleSelectItem = useCallback(
     throttle((extend?: boolean) => {
@@ -443,7 +426,7 @@ const BookshelfItem: React.FC<BookshelfItemProps> = ({
       // pass through unchanged.
       await trackPopup(menu.popup(new LogicalPosition(position.x, position.y)));
     }, 100),
-    [item, itemSelected, isSelectMode, settings.localBooksDir],
+    [item, itemSelected, isSelectMode, settings],
   );
 
   const { pressing, handlers } = useLongPress({
@@ -486,8 +469,7 @@ const BookshelfItem: React.FC<BookshelfItemProps> = ({
     showSeriesIndex && mode === 'grid' && 'format' in item
       ? getSeriesIndex(item.metadata?.seriesIndex)
       : undefined;
-  const pageCount =
-    showPageCount && 'format' in item && !isAudiobook(item) ? getBookPageCount(item) : undefined;
+  const pageCount = showPageCount && 'format' in item ? getBookPageCount(item) : undefined;
   const itemDataAttrs =
     'format' in item ? { 'data-book-hash': item.hash } : { 'data-group-name': item.name };
 

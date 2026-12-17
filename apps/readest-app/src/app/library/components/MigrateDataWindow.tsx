@@ -14,7 +14,7 @@ import { useSettingsStore } from '@/store/settingsStore';
 import { invoke } from '@tauri-apps/api/core';
 import { DATA_SUBDIR } from '@/services/constants';
 import { FileItem } from '@/types/system';
-import { getDirPath } from '@/utils/path';
+import { copyDataAndSwitch } from '@/services/dataMigration';
 import { formatBytes } from '@/utils/book';
 import { getOSPlatform } from '@/utils/misc';
 import { getExternalSDCardPath, selectDirectory } from '@/utils/bridge';
@@ -90,7 +90,7 @@ export const MigrateDataWindow = () => {
       setDirScanned(false);
       const dataDir = await appService.resolveFilePath('', 'Data');
       setCurrentDataDir(dataDir);
-      const files = await appService.readDirectory(dataDir, 'None');
+      const files = await appService.readDirectory(dataDir, 'None', undefined, true);
       setFilesToMigrate(files);
       setCurrentDirFileCount(files.length.toLocaleString());
       setCurrentDirFileSize(files.reduce((acc, file) => acc + file.size, 0));
@@ -139,7 +139,7 @@ export const MigrateDataWindow = () => {
       const selectedDir = await appService?.selectDirectory?.('write');
       if (selectedDir) {
         const newDataDir = await join(selectedDir, DATA_SUBDIR);
-        await appService?.createDir(newDataDir, 'None', true);
+
         setNewDataDir(newDataDir);
         setMigrationStatus('idle');
       } else {
@@ -161,7 +161,7 @@ export const MigrateDataWindow = () => {
 
     try {
       const newDataDir = await join(dir, DATA_SUBDIR);
-      await appService?.createDir(newDataDir, 'None', true);
+
       setNewDataDir(newDataDir);
       setMigrationStatus('idle');
     } catch (error) {
@@ -188,12 +188,7 @@ export const MigrateDataWindow = () => {
   };
 
   const handleStartMigration = async () => {
-    // An empty library leaves `filesToMigrate` legitimately empty (#5876): the
-    // copy/verify loops below no-op, but the new location must still be
-    // persisted, so the file count is not part of this guard. `dirScanned`
-    // keeps that apart from a failed scan, where the list is empty because
-    // `readDirectory` rejected and the delete below would wipe the old
-    // directory without having copied anything.
+    // A successful scan of an empty library is valid.
     if (!appService || !currentDataDir || !newDataDir || !dirScanned) return;
 
     setMigrationStatus('migrating');
@@ -201,42 +196,22 @@ export const MigrateDataWindow = () => {
     setMigrationProgress({ current: 0, total: 0 });
 
     try {
-      if (newDataDir === currentDataDir) {
-        throw new Error(_('The new data directory must be different from the current one.'));
-      }
-
-      // Copy all files to new location
-      for (let i = 0; i < filesToMigrate.length; i++) {
-        const file = filesToMigrate[i]!;
-        setMigrationProgress({
-          current: i + 1,
-          total: filesToMigrate.length,
-          currentFile: file.path,
-        });
-
-        const srcPath = await join(currentDataDir, file.path);
-        const destPath = await join(newDataDir, file.path);
-        await appService.copyFile(srcPath, 'None', destPath, 'None');
-      }
-
-      // Verify all files copied
-      const filesMigrated = await appService.readDirectory(newDataDir, 'None');
-      for (const file of filesToMigrate) {
-        if (!filesMigrated.find((f) => f.path === file.path && f.size === file.size)) {
-          throw new Error(`File ${file.path} failed to copy.`);
-        }
-      }
-
-      // Delete old data directory
-      await appService.deleteDir(currentDataDir, 'None', true);
-
-      // Update settings for new data directory
-      const customRootDir = getDirPath(newDataDir);
-      await appService.setCustomRootDir(customRootDir);
-      settings.customRootDir = customRootDir;
-      settings.localBooksDir = await appService.resolveFilePath('', 'Books');
-      setSettings({ ...settings });
-      await saveSettings(envConfig, settings);
+      const next = await copyDataAndSwitch(
+        appService,
+        currentDataDir,
+        newDataDir,
+        filesToMigrate,
+        settings,
+        (next) => saveSettings(envConfig, next),
+        (i) =>
+          setMigrationProgress({
+            current: i + 1,
+            total: filesToMigrate.length,
+            currentFile: filesToMigrate[i]!.path,
+          }),
+      );
+      setSettings(next);
+      setNewDataDir('');
 
       // Finalize migration
       setMigrationStatus('completed');
@@ -440,7 +415,7 @@ export const MigrateDataWindow = () => {
               <div className='bg-success/10 border-success/20 rounded-lg border p-3'>
                 <p className='text-success/80 text-sm'>
                   {_(
-                    'Your data has been moved to the new location. Please restart the application to complete the process.',
+                    'Your data has been copied. The original folder was kept. Please restart the application to complete the process.',
                   )}
                 </p>
               </div>
@@ -469,7 +444,7 @@ export const MigrateDataWindow = () => {
                   <p className='text-base-content text-sm font-medium'>{_('Important Notice')}</p>
                   <p className='text-base-content/80 text-sm'>
                     {_(
-                      'This will move all your app data to the new location. Make sure the destination has enough free space.',
+                      'Choose a folder without an existing ReadOn directory. The original data will be kept.',
                     )}
                   </p>
                 </div>

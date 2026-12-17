@@ -120,7 +120,8 @@ test.skipIf(!port)('isolated DAV', async ({ onTestFinished }) => {
   expect(deletion.indexPushFailed).toBe(false);
   expect(deletion.failures).toBe(0);
   expect((await B.pullLibraryIndex())?.books[0]?.deletedAt).toBe(8);
-  expect(await b.head(file.path)).toBeNull();
+  expect(await b.head(file.path)).not.toBeNull();
+  expect(await b.readText(dir + '/config.json')).toBe(await readFile(savedConfig, 'utf8'));
   const restore = rootPath + '/restore';
   await b.ensureDir([restore]);
   await b.writeBinary(restore + '/Alice.pdf', new Uint8Array(await readFile(savedPDF)).buffer);

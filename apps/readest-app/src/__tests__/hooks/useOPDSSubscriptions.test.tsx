@@ -194,7 +194,7 @@ describe('useOPDSSubscriptions', () => {
     expect(useLibraryStore.getState().visibleLibrary.map((b) => b.hash)).toEqual(['new-hash']);
   });
 
-  test('queues a cloud upload for a new book when Books sync is on', async () => {
+  test('retains a new OPDS book locally even with a legacy login', async () => {
     vi.useFakeTimers();
     try {
       currentUser = { id: 'user-1' };
@@ -212,7 +212,8 @@ describe('useOPDSSubscriptions', () => {
         vi.advanceTimersByTime(3000);
       });
 
-      expect(mockedQueueUpload).toHaveBeenCalledWith(book);
+      expect(mockedQueueUpload).not.toHaveBeenCalled();
+      expect(useLibraryStore.getState().visibleLibrary.map((b) => b.hash)).toContain(book.hash);
     } finally {
       vi.useRealTimers();
     }

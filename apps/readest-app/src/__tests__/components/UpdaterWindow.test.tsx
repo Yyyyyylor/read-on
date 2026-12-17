@@ -51,6 +51,7 @@ vi.mock('@/context/EnvContext', () => ({
       hasUpdater: true,
       isIOSApp: false,
       isMacOSApp: false,
+      isWindowsApp: mockOS === 'windows',
       isAndroidApp: mockOS === 'android',
       resolveFilePath: async (name: string) => `/cache/${name}`,
     },
@@ -130,62 +131,34 @@ afterEach(() => {
 });
 
 describe('UpdaterContent — auto-translated changelog', () => {
-  it('contains a stable Android download failure and does not install a partial APK', async () => {
-    mockOS = 'android';
-    const failure = new Error('Response stream interrupted');
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    vi.mocked(tauriDownload).mockRejectedValueOnce(failure);
-    vi.mocked(window.fetch).mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({
-        version: '0.11.20',
-        platforms: { 'android-arm64': { url: 'https://example.com/update.apk' } },
-      }),
-    } as Response);
+  it.each([
+    'android',
+    'windows',
+  ] as const)('renders nothing and skips upstream update checks on %s', async (platform) => {
+    mockOS = platform;
 
-    render(<UpdaterContent latestVersion='0.11.20' />);
-    fireEvent.click(await screen.findByRole('button', { name: 'DOWNLOAD & INSTALL' }));
+    const { container } = render(<UpdaterContent latestVersion='0.11.20' />);
+    await act(async () => {});
 
-    expect(await screen.findByText('Failed to download and install update')).toBeTruthy();
-    expect(tauriDownload).toHaveBeenCalledOnce();
+    expect(container.innerHTML).toBe('');
+    expect(window.fetch).not.toHaveBeenCalled();
+    expect(tauriDownload).not.toHaveBeenCalled();
     expect(installPackage).not.toHaveBeenCalled();
   });
 
-  // The manifest as release.yml publishes it after the per-ABI split, including
-  // the android-universal alias kept for pre-split clients.
-  const SPLIT_MANIFEST = {
-    version: '0.11.20',
-    platforms: {
-      'android-arm64': { url: 'https://example.com/Readest_0.11.20_arm64.apk' },
-      'android-armv7': { url: 'https://example.com/Readest_0.11.20_armv7.apk' },
-      'android-legacy': { url: 'https://example.com/Readest_0.11.20_legacy.apk' },
-      'android-universal': { url: 'https://example.com/Readest_0.11.20_armv7.apk' },
-    },
-  };
-
   it.each([
-    ['aarch64', 'arm64'],
-    ['arm', 'armv7'],
-    ['x86_64', 'legacy'],
-    ['x86', 'legacy'],
-  ])('on %s downloads the %s APK', async (arch, abi) => {
-    mockOS = 'android';
-    mockArch = arch;
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    vi.mocked(tauriDownload).mockRejectedValueOnce(new Error('stop'));
-    vi.mocked(window.fetch).mockResolvedValueOnce({
-      ok: true,
-      json: async () => SPLIT_MANIFEST,
-    } as Response);
+    'android',
+    'windows',
+  ] as const)('renders nothing and skips release notes fetch on %s when checkUpdate is false', async (platform) => {
+    mockOS = platform;
 
-    render(<UpdaterContent latestVersion='0.11.20' />);
-    fireEvent.click(await screen.findByRole('button', { name: 'DOWNLOAD & INSTALL' }));
+    const { container } = render(
+      <UpdaterContent checkUpdate={false} latestVersion='0.11.20' lastVersion='0.11.0' />,
+    );
+    await act(async () => {});
 
-    await waitFor(() => expect(tauriDownload).toHaveBeenCalledOnce());
-    expect(vi.mocked(tauriDownload).mock.calls[0]!.slice(0, 2)).toEqual([
-      `https://example.com/Readest_0.11.20_${abi}.apk`,
-      `/cache/Readest_0.11.20_${abi}.apk`,
-    ]);
+    expect(container.innerHTML).toBe('');
+    expect(window.fetch).not.toHaveBeenCalled();
   });
 
   it('contains download failures and shows an updater error', async () => {

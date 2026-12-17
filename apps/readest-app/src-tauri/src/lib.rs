@@ -1,3 +1,6 @@
+#[cfg(any(test, target_os = "android", target_os = "windows"))]
+mod sftp;
+
 #[cfg(target_os = "macos")]
 #[macro_use]
 extern crate cocoa;
@@ -5,9 +8,6 @@ extern crate cocoa;
 #[cfg(target_os = "macos")]
 #[macro_use]
 extern crate objc;
-
-#[cfg(target_os = "windows")]
-mod windows;
 
 #[cfg(target_os = "android")]
 mod android;
@@ -58,7 +58,6 @@ mod localsend;
 mod macos;
 mod media_proxy;
 mod mobi_parser;
-mod nightly_update;
 mod parser_common;
 mod pdf_parser;
 mod range_file;
@@ -66,7 +65,6 @@ mod sentry_config;
 #[cfg(desktop)]
 mod spawn_fresh_browser;
 mod transfer_file;
-mod tts_pack;
 mod web_browser;
 #[cfg(desktop)]
 mod window_state;
@@ -353,7 +351,6 @@ fn restore_main_window_state(window: &tauri::WebviewWindow) {
     use tauri_plugin_window_state::{StateFlags, WindowExt};
 
     if let Ok(hwnd) = window.hwnd() {
-        // Leading `::` because this crate has its own `mod windows`.
         use ::windows::Win32::Foundation::HWND;
         use ::windows::Win32::UI::WindowsAndMessaging::{
             SetWindowPos, SET_WINDOW_POS_FLAGS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
@@ -438,7 +435,8 @@ fn compute_updater_disabled(
 
 #[cfg(desktop)]
 fn updater_disabled() -> bool {
-    let env_disable = std::env::var("READEST_DISABLE_UPDATER").is_ok();
+    let env_disable =
+        cfg!(target_os = "windows") || std::env::var("READEST_DISABLE_UPDATER").is_ok();
     #[cfg(target_os = "linux")]
     {
         let is_flatpak =
@@ -462,7 +460,7 @@ fn updater_disabled() -> bool {
 #[cfg(desktop)]
 #[tauri::command]
 fn is_updater_disabled() -> bool {
-    updater_disabled()
+    true
 }
 
 // Record the WebView engine/version so Sentry events can be correlated with
@@ -537,7 +535,7 @@ type AppRuntime = tauri_runtime_cef::CefRuntime;
 type AppRuntime = tauri::Wry;
 
 #[cfg(desktop)]
-const SINGLE_INSTANCE_DBUS_ID: &str = "com.bilingify.readest";
+const SINGLE_INSTANCE_DBUS_ID: &str = "io.github.yyyyyylor.readon";
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 #[cfg_attr(
@@ -674,6 +672,10 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_oauth::init())
         .invoke_handler(tauri::generate_handler![
+            #[cfg(all(feature = "sftp-trial", not(test), any(target_os = "android", target_os = "windows")))]
+            sftp::picker::sftp_trial,
+            #[cfg(all(feature = "sftp-trial", not(test), any(target_os = "android", target_os = "windows")))]
+            sftp::approval::sftp_invalidate_profile,
             start_server,
             download_file,
             upload_file,
@@ -687,13 +689,8 @@ pub fn run() {
             is_updater_disabled,
             allow_paths_in_scopes,
             cover_thumbnail::optimize_cover_thumbnails,
-            #[cfg(target_os = "windows")]
-            windows::get_explorer_thumbnails_enabled,
-            #[cfg(target_os = "windows")]
-            windows::set_explorer_thumbnails_enabled,
             dir_scanner::read_dir,
             backup_zip::write_backup_zip,
-            tts_pack::tts_write_pack,
             backup_zip::extract_backup_zip,
             epub_parser::parse_epub_metadata,
             epub_parser::extract_epub_cover_full,
@@ -737,9 +734,6 @@ pub fn run() {
             localsend::commands::localsend_cancel_send,
             #[cfg(desktop)]
             spawn_fresh_browser::spawn_fresh_browser,
-            nightly_update::verify_update_signature,
-            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-            nightly_update::install_nightly_update,
         ])
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_persisted_scope::init())
@@ -753,7 +747,6 @@ pub fn run() {
         .plugin(tauri_plugin_device_info::init())
         .plugin(tauri_plugin_turso::init())
         .plugin(tauri_plugin_native_bridge::init())
-        .plugin(tauri_plugin_native_tts::init())
         .plugin(tauri_plugin_webview_upgrade::init())
         // Serves local file byte-ranges to `RemoteFile` via `?path=&start=&end=`
         // (range-in-URL, not a `Range` header) so Android's WebView doesn't
@@ -779,9 +772,6 @@ pub fn run() {
     );
 
     let builder = builder.plugin(tauri_plugin_deep_link::init());
-
-    #[cfg(desktop)]
-    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
 
     // Strip invalid geometry from the saved window state before the
     // window-state plugin loads it, so a bad `.window-state.json` (e.g. the
@@ -848,6 +838,8 @@ pub fn run() {
                 let discord_client = Arc::new(Mutex::new(discord_rpc::DiscordRpcClient::new()));
                 app.manage(discord_client);
             }
+            #[cfg(all(feature = "sftp-trial", not(test), any(target_os = "android", target_os = "windows")))]
+            app.manage(sftp::approval::Owner::default());
             app.manage(localsend::LocalSendState::default());
 
             #[cfg(desktop)]
@@ -911,7 +903,7 @@ pub fn run() {
             #[cfg(desktop)]
             let updater_disabled = updater_disabled();
             #[cfg(not(desktop))]
-            let updater_disabled = false;
+            let updater_disabled = cfg!(target_os = "android");
 
             // One id per app run. The OS keeps re-delivering the URL the app was
             // launched with — Android re-reads the sticky `activity.intent`
@@ -1018,7 +1010,7 @@ pub fn run() {
             let win_builder = win_builder
                 .decorations(true)
                 .title_bar_style(TitleBarStyle::Overlay)
-                .title("Readest");
+                .title("Read On");
 
             #[cfg(all(not(target_os = "macos"), desktop))]
             let win_builder = {
@@ -1026,7 +1018,7 @@ pub fn run() {
                     .decorations(false)
                     .visible(false)
                     .shadow(undecorated_shadow_is_symmetric())
-                    .title("Readest");
+                    .title("Read On");
 
                 #[cfg(target_os = "windows")]
                 {

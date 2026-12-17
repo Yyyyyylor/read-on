@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import ReadingStatsDialog, {
+  setReadingStatsDialogVisible,
+} from '@/components/stats/ReadingStatsDialog';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useLibraryStore } from '@/store/libraryStore';
 import type { Book } from '@/types/book';
@@ -98,9 +101,6 @@ const mergeButton = () =>
 
 describe('Statistics by Book: Merge', () => {
   const openBooksPage = async () => {
-    const { default: ReadingStatsDialog, setReadingStatsDialogVisible } = await import(
-      '@/components/stats/ReadingStatsDialog'
-    );
     render(<ReadingStatsDialog />);
     await act(async () => setReadingStatsDialogVisible(true));
     fireEvent.click(await screen.findByRole('button', { name: 'Statistics by Book' }));
@@ -250,7 +250,6 @@ describe('Book Details: Merge', () => {
   // Book Details opens the book's page in Reading Statistics, where it merges.
   const renderSection = async (books: BookStats[], hash = 'new') => {
     fakeDb(books);
-    const { default: ReadingStatsDialog } = await import('@/components/stats/ReadingStatsDialog');
     const { default: BookStatsSection } = await import('@/components/stats/BookStatsSection');
     render(
       <>

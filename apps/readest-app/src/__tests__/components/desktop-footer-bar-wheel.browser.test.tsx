@@ -48,7 +48,6 @@ const props: FooterBarChildProps = {
   actionTab: '',
   forceMobileLayout: false,
   onSetActionTab: () => {},
-  onSpeakText: () => {},
   navigationHandlers: {
     onPrevPage: () => {},
     onNextPage: () => {},

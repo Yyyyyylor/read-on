@@ -4,7 +4,6 @@ import { useTranslation } from '@/hooks/useTranslation';
 import { useReaderStore } from '@/store/readerStore';
 import type { Insets } from '@/types/misc';
 import { footerAtBottom } from '../utils/footerBand';
-import { getTTSMiniPlayerClearance } from '../utils/ttsMiniPlayerPosition';
 
 const RETURN_TIMEOUT_MS = 15_000;
 
@@ -61,7 +60,6 @@ export default function JumpReturn({
 
   const settings = viewState?.viewSettings;
   const footer = settings && footerAtBottom(settings) ? settings.marginBottomPx : 0;
-  const player = settings && viewState?.ttsEnabled ? getTTSMiniPlayerClearance(settings, 0) : 0;
   // A chapter name says nothing when the jump stayed in that chapter.
   const chapter = jump.from === jump.to ? undefined : jump.forward ? jump.to : jump.from;
   const label = jump.forward ? _('Go Forward') : _('Go Back');
@@ -84,7 +82,7 @@ export default function JumpReturn({
       style={{
         left: gridInsets.left,
         right: gridInsets.right,
-        bottom: gridInsets.bottom / 4 + Math.max(footer, player) + 56,
+        bottom: gridInsets.bottom / 4 + footer + 56,
       }}
     >
       <div className='bg-base-200 eink-bordered pointer-events-auto flex min-w-0 items-center rounded-xl shadow-lg'>

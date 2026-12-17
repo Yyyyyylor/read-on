@@ -31,6 +31,7 @@ type UpdateStatus = 'checking' | 'updating' | 'updated' | 'error';
 export const AboutWindow = () => {
   const _ = useTranslation();
   const { appService } = useEnv();
+  const isUpdateDisabled = Boolean(appService?.isWindowsApp || appService?.isAndroidApp);
   const { settings } = useSettingsStore();
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
   const [browserInfo, setBrowserInfo] = useState('');
@@ -79,6 +80,7 @@ export const AboutWindow = () => {
   }, []);
 
   const handleCheckUpdate = async () => {
+    if (isUpdateDisabled) return;
     const checkId = ++checkIdRef.current;
     setUpdateStatus('checking');
     // The manifest requests have no read timeout, so bound the wait here.
@@ -109,6 +111,7 @@ export const AboutWindow = () => {
   };
 
   const handleShowRecentUpdates = async () => {
+    if (isUpdateDisabled) return;
     const hasNotes = await checkAppReleaseNotes(false);
     if (hasNotes) {
       handleClose();
@@ -137,7 +140,7 @@ export const AboutWindow = () => {
   // report (#5285), so tapping the label copies it. The label itself stays
   // localized; the copied string is locale-neutral and names the app first.
   const handleCopyVersion = async () => {
-    const copied = await writeTextToClipboard(`Readest ${getAppVersion()} (${browserInfo})`);
+    const copied = await writeTextToClipboard(`Read On ${getAppVersion()} (${browserInfo})`);
     if (!copied) return;
     eventDispatcher.dispatch('toast', {
       type: 'info',
@@ -151,7 +154,7 @@ export const AboutWindow = () => {
     <Dialog
       id='about_window'
       isOpen={isOpen}
-      title={_('About Readest')}
+      title='关于 Read On'
       onClose={handleClose}
       boxClassName='sm:w-[480px]! sm:max-w-(--breakpoint-sm)! sm:h-auto'
     >
@@ -162,7 +165,8 @@ export const AboutWindow = () => {
               <Image src='/icon.png' alt='App Logo' className='h-20 w-20' width={64} height={64} />
             </div>
             <div className='flex select-text flex-col items-center'>
-              <h2 className='mb-2 text-2xl font-bold'>Readest</h2>
+              <h2 className='mb-2 text-2xl font-bold'>Read On</h2>
+              <p>基于 Readest 开发</p>
               <button
                 type='button'
                 title={_('Copy')}
@@ -172,27 +176,31 @@ export const AboutWindow = () => {
                 {versionInfo}
               </button>
             </div>
-            <div className='my-1 h-5'>
-              {!updateStatus && (
-                <button
-                  className='btn btn-sm btn-primary cursor-pointer p-1 text-xs'
-                  onClick={appService?.hasUpdater ? handleCheckUpdate : handleShowRecentUpdates}
-                >
-                  {_('Check Update')}
-                </button>
-              )}
-              {updateStatus === 'updated' && (
-                <p className='text-neutral-content mt-2 text-xs'>
-                  {_('Already the latest version')}
-                </p>
-              )}
-              {updateStatus === 'checking' && (
-                <p className='text-neutral-content mt-2 text-xs'>{_('Checking for updates...')}</p>
-              )}
-              {updateStatus === 'error' && (
-                <p className='text-error mt-2 text-xs'>{_('Error checking for updates')}</p>
-              )}
-            </div>
+            {!isUpdateDisabled && (
+              <div className='my-1 h-5'>
+                {!updateStatus && (
+                  <button
+                    className='btn btn-sm btn-primary cursor-pointer p-1 text-xs'
+                    onClick={appService?.hasUpdater ? handleCheckUpdate : handleShowRecentUpdates}
+                  >
+                    {_('Check Update')}
+                  </button>
+                )}
+                {updateStatus === 'updated' && (
+                  <p className='text-neutral-content mt-2 text-xs'>
+                    {_('Already the latest version')}
+                  </p>
+                )}
+                {updateStatus === 'checking' && (
+                  <p className='text-neutral-content mt-2 text-xs'>
+                    {_('Checking for updates...')}
+                  </p>
+                )}
+                {updateStatus === 'error' && (
+                  <p className='text-error mt-2 text-xs'>{_('Error checking for updates')}</p>
+                )}
+              </div>
+            )}
           </div>
 
           <hr aria-hidden='true' className='border-base-300 my-12 w-full sm:my-4' />

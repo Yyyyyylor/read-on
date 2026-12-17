@@ -1,0 +1,61 @@
+name: Read On Windows x64 trial compile
+
+on:
+  push:
+    branches: [codex/read-on-win-29c9c904]
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows-x64-nsis:
+    runs-on: windows-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout triggering commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Initialize git submodules
+        run: git submodule update --init --recursive
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --prefer-offline
+
+      - name: Setup vendor assets
+        run: pnpm --filter @readest/readest-app setup-vendors
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Validate candidate and build unsigned NSIS locally on runner
+        shell: bash
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+          NEXT_PUBLIC_READ_ON_SFTP_TRIAL: '1'
+          DBUS_ID: io.github.yyyyyylor.readon
+          NODE_OPTIONS: '--max-old-space-size=8192'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          cd apps/readest-app
+          pnpm build
+          pnpm tauri build --target x86_64-pc-windows-msvc --features sftp-trial --bundles nsis --config src-tauri/private-trial.json
+          shopt -s nullglob
+          files=(../../target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe)
+          test "${#files[@]}" = 1
+          test -s "${files[0]}"

@@ -33,14 +33,7 @@ export const useOpenBook = ({ setLoading, handleBookDownload }: UseOpenBookOptio
 
   const openBook = useCallback(
     async (book: Book, cfi?: string, options?: { highlightSearchResult?: boolean }) => {
-      // A streaming audiobook has no local file and no document loader path -
-      // it opens in the full-screen player instead of the reader. Short-circuit
-      // before any of the file-availability logic below, which assumes a real
-      // file backs `book.filePath`.
-      if (isAudiobook(book)) {
-        router.push(`/player?id=${book.hash}`);
-        return;
-      }
+      if (isAudiobook(book)) return;
       // In-place books point at a file outside Books/<hash>/ that the user (or
       // another app) may have moved, renamed, or deleted between sessions. Probe
       // the source before navigating: if it's gone, drop the stale record

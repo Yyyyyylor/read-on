@@ -1,8 +1,8 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "Readest",
-  "mainBinaryName": "readest",
-  "identifier": "com.bilingify.readest",
+  "productName": "Read On",
+  "mainBinaryName": "read-on",
+  "identifier": "io.github.yyyyyylor.readon",
   "version": "../package.json",
   "build": {
     "frontendDist": "../out",
@@ -32,7 +32,7 @@
             "$APPDATA/**/*",
             "$APPCACHE/**/*",
             "$TEMP/**/*",
-            "**/Readest/**/*",
+            "**/ReadOn/**/*",
             "/private/var/mobile/Containers/Data/Application/**/*"
           ],
           "deny": []
@@ -57,7 +57,6 @@
         "type": "embedBootstrapper"
       },
       "nsis": {
-        "installerHooks": "nsis/installer-hooks.nsh",
         "installMode": "both"
       }
     },
@@ -192,14 +191,14 @@
         "rank": "Owner"
       }
     ],
-    "createUpdaterArtifacts": true
+    "createUpdaterArtifacts": false
   },
   "plugins": {
     "fs": {
       "requireLiteralLeadingDot": false
     },
     "cli": {
-      "description": "Readest CLI",
+      "description": "Read On CLI",
       "args": [
         {
           "name": "file1",
@@ -224,39 +223,8 @@
       ]
     },
     "deep-link": {
-      "mobile": [
-        {
-          "scheme": ["https"],
-          "host": "web.readest.com",
-          "appLink": true
-        },
-        {
-          "scheme": ["readest"],
-          "appLink": false
-        },
-        {
-          "scheme": ["readest-onedrive"],
-          "appLink": false
-        },
-        {
-          "scheme": ["com.googleusercontent.apps.209390247301-ctpmep68ppfa56r1b8tr35e4qi4p60kq"],
-          "appLink": false
-        }
-      ],
-      "desktop": {
-        "schemes": [
-          "readest",
-          "readest-onedrive",
-          "com.googleusercontent.apps.209390247301-ctpmep68ppfa56r1b8tr35e4qi4p60kq"
-        ]
-      }
-    },
-    "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEJFMEQ1QjE2OEU1NEIzNTEKUldSUnMxU09GbHNOdmpEaWFMT1crRFpEV2VORzQ2MklxaFc0M1R0ci9xY2c1bENXS0xhM1R1L2sK",
-      "endpoints": [
-        "https://download.readest.com/releases/latest.json",
-        "https://github.com/readest/readest/releases/latest/download/latest.json"
-      ]
+      "mobile": [{ "scheme": ["readon"], "appLink": false }],
+      "desktop": { "schemes": ["readon"] }
     },
     "webview-upgrade": {
       "minUpgradeMajor": 121,

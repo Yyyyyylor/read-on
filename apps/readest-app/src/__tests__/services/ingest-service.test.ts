@@ -153,7 +153,7 @@ describe('ingestFile', () => {
     expect(book?.updatedAt).toBe(2000);
   });
 
-  test('forceUpload queues an upload even when book sync is turned off', async () => {
+  test('forceUpload cannot opt into Readest Cloud', async () => {
     const { appService, settings, isLoggedIn } = makeDeps({
       bookSyncEnabled: false,
       isLoggedIn: true,
@@ -162,15 +162,15 @@ describe('ingestFile', () => {
       { file: 'book.epub', books: [], forceUpload: true },
       { appService, settings, isLoggedIn },
     );
-    expect(transferManager.queueUpload).toHaveBeenCalledTimes(1);
+    expect(transferManager.queueUpload).not.toHaveBeenCalled();
   });
 
-  test('queues an upload by default without forceUpload', async () => {
+  test('never uploads by default', async () => {
     const { appService, settings, isLoggedIn } = makeDeps({
       isLoggedIn: true,
     });
     await ingestFile({ file: 'book.epub', books: [] }, { appService, settings, isLoggedIn });
-    expect(transferManager.queueUpload).toHaveBeenCalledTimes(1);
+    expect(transferManager.queueUpload).not.toHaveBeenCalled();
   });
 
   test('does not queue an upload when book sync is turned off in manage sync', async () => {
@@ -631,7 +631,7 @@ describe('ingestFile', () => {
   // shape is identical to a hash-copy book; uploadBook reads from book.filePath
   // when set, which is asserted in cloud-service.test.ts.
 
-  test('queues an in-place book by default (book.filePath set)', async () => {
+  test('does not upload an in-place book by default (book.filePath set)', async () => {
     const { appService, settings, isLoggedIn } = makeDeps({
       isLoggedIn: true,
       externalLibraryFolders: ['/Users/me/Library'],
@@ -641,10 +641,10 @@ describe('ingestFile', () => {
       { file: '/Users/me/Library/sample.epub', books: [] },
       { appService, settings, isLoggedIn },
     );
-    expect(transferManager.queueUpload).toHaveBeenCalledTimes(1);
+    expect(transferManager.queueUpload).not.toHaveBeenCalled();
   });
 
-  test('forceUpload still queues an in-place book even when book sync is off', async () => {
+  test('forceUpload cannot disclose an in-place book', async () => {
     const { appService, settings, isLoggedIn } = makeDeps({
       bookSyncEnabled: false,
       isLoggedIn: true,
@@ -655,7 +655,7 @@ describe('ingestFile', () => {
       { file: '/Users/me/Library/sample.epub', books: [], forceUpload: true },
       { appService, settings, isLoggedIn },
     );
-    expect(transferManager.queueUpload).toHaveBeenCalledTimes(1);
+    expect(transferManager.queueUpload).not.toHaveBeenCalled();
   });
 
   test('transient still trumps in-place — no upload even with forceUpload', async () => {

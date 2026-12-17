@@ -45,7 +45,7 @@ const formatConnectError = (_: TranslationFunc, result: WebDAVConnectResult): st
  * - **Inactive**: the URL/credentials form (pre-filled from saved settings, so a
  *   previously-configured server reconnects in one click). Connecting turns
  *   WebDAV on; every other provider is left exactly as it was (#5062). Forget
- *   removes the saved server here and in Readest Cloud (#7799).
+ *   removes the saved server on this device.
  */
 const WebDAVForm: React.FC = () => {
   const _ = useTranslation();
@@ -117,7 +117,7 @@ const WebDAVForm: React.FC = () => {
   const handleForget = async () => {
     const confirmed = await appService?.ask(
       _(
-        'Forget this WebDAV server? Its address and login are removed from this device, from Readest Cloud and from your other devices that are not connected to it. Files on the server are not touched.',
+        'Forget this WebDAV server? Its address and login are removed from this device. Files on the server are not touched.',
       ),
     );
     if (!confirmed) return;

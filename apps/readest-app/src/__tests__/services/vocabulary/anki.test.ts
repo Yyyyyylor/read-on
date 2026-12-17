@@ -496,7 +496,7 @@ describe('card profiles (#7849)', () => {
         'Haus',
         'Das <b>Haus</b> ist alt.',
         'house',
-        '<a href="readest://book/b1?cfi=epubcfi(%2F6%2F4!%2F4%2F2)">Der Prozess</a>',
+        '<a href="readon://book/b1?cfi=epubcfi(%2F6%2F4!%2F4%2F2)">Der Prozess</a>',
       ],
       tags: ['readest', 'Der_Prozess', 'readest::lang::de', 'readest::learning', 'from-readest'],
     });

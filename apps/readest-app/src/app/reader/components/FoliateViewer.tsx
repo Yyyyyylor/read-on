@@ -28,7 +28,6 @@ import BrightnessOverlay from './BrightnessOverlay';
 import { usePagination, viewPagination } from '../hooks/usePagination';
 import { useFoliateEvents } from '../hooks/useFoliateEvents';
 import { useProgressSync } from '../hooks/useProgressSync';
-import { useABSProgressSync } from '../hooks/useABSProgressSync';
 import { useProgressAutoSave } from '../hooks/useProgressAutoSave';
 import {
   CHUNKED_SECTION_THRESHOLD,
@@ -43,9 +42,6 @@ import { useBackgroundTexture } from '@/hooks/useBackgroundTexture';
 import { useAutoFocus } from '@/hooks/useAutoFocus';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useEinkMode } from '@/hooks/useEinkMode';
-import { bookOrbitProgressProvider } from '../hooks/bookOrbitProgressProvider';
-import { grimmoryProgressProvider } from '../hooks/grimmoryProgressProvider';
-import { useKOSync } from '../hooks/useKOSync';
 import { useFileSync } from '../hooks/useFileSync';
 import {
   applyEinkModeAttribute,
@@ -137,12 +133,10 @@ import AutoscrollIndicator from './AutoscrollIndicator';
 import AutoScrollControl from './AutoScrollControl';
 import AutoScrollSpeedOverlay from './AutoScrollSpeedOverlay';
 import Spinner from '@/components/Spinner';
-import KOSyncConflictResolver from './KOSyncResolver';
 import ImageViewer from './ImageViewer';
 import ImageContextMenu from './ImageContextMenu';
 import TableViewer from './TableViewer';
 import ExternalLinkConfirm from './ExternalLinkConfirm';
-import { getTTSMiniPlayerClearance } from '../utils/ttsMiniPlayerPosition';
 import { getDrawingDockClearance } from '../utils/drawingDock';
 
 declare global {
@@ -166,27 +160,11 @@ const PositionFollowers: React.FC<{
   viewRef: React.RefObject<FoliateView | null>;
 }> = ({ bookKey, viewRef }) => {
   useProgressSync(bookKey);
-  useABSProgressSync(bookKey);
   useProgressAutoSave(bookKey);
-  const syncs = [
-    useKOSync(bookKey),
-    useKOSync(bookKey, bookOrbitProgressProvider),
-    useKOSync(bookKey, grimmoryProgressProvider),
-  ];
   useFileSync(bookKey);
   useTextTranslation(bookKey, viewRef.current);
 
-  return syncs.map((sync, i) =>
-    sync.syncState === 'conflict' && sync.conflictDetails ? (
-      <KOSyncConflictResolver
-        key={i}
-        details={sync.conflictDetails}
-        onResolveWithLocal={sync.resolveWithLocal}
-        onResolveWithRemote={sync.resolveWithRemote}
-        onClose={sync.resolveWithLocal}
-      />
-    ) : null,
-  );
+  return null;
 };
 
 // Foliate rounds a location down, so the book's last page reads total / total.
@@ -1337,14 +1315,7 @@ const FoliateViewer: React.FC<{
     const showBottomFooter = footerReservesBand(viewSettings) && !viewSettings.vertical;
     const showLeftFooter = footerReservesBand(viewSettings) && viewSettings.vertical;
     const moreTopInset = showTopHeader ? Math.max(0, 16 - insets.top) : 0;
-    // Only the persistent 'minimal' card reserves a band; the 'full' one
-    // auto-hides with the toolbar and overlaps instead (#5310).
-    const miniPlayerClearance = viewState?.ttsEnabled
-      ? getTTSMiniPlayerClearance(viewSettings, gridInsets.bottom * 0.33)
-      : 0;
-    const moreBottomInset = showBottomFooter
-      ? Math.max(0, Math.max(miniPlayerClearance, 16) - insets.bottom)
-      : Math.max(0, miniPlayerClearance);
+    const moreBottomInset = showBottomFooter ? Math.max(0, 16 - insets.bottom) : 0;
     const baseRightInset = isIPhoneDuo ? viewInsets.right : insets.right;
     const baseLeftInset = isIPhoneDuo ? viewInsets.left : insets.left;
     const moreRightInset = showDoubleBorderHeader
@@ -1410,10 +1381,7 @@ const FoliateViewer: React.FC<{
       // floor, so a negative top margin keeps the scroll viewport glued to the
       // lifted header band instead of running under it (#5303).
       const scrollTop = headerVisible ? topMargin : 0;
-      const scrollBottom = Math.max(
-        footerVisible ? Math.max(footerBarHeight, miniPlayerClearance) : miniPlayerClearance,
-        drawingDock?.bottom ?? 0,
-      );
+      const scrollBottom = Math.max(footerVisible ? footerBarHeight : 0, drawingDock?.bottom ?? 0);
       setScrollMargins({ top: bookData?.isFixedLayout ? 0 : scrollTop, bottom: scrollBottom });
     } else {
       setScrollMargins({ top: 0, bottom: 0 });
@@ -1720,10 +1688,7 @@ const FoliateViewer: React.FC<{
     viewSettings?.showFooter,
     viewSettings?.scrolled,
     viewSettings?.noContinuousScroll,
-    viewState?.ttsEnabled,
     viewState?.drawingEnabled,
-    // Switching Player Style changes whether a band is reserved at all.
-    viewSettings?.ttsPlayerStyle,
     // footerReservesBand inputs: the band must collapse/return live when the
     // user flips these settings.
     viewSettings?.showStickyProgressBar,

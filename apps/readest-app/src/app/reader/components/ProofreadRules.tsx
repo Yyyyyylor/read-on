@@ -85,7 +85,6 @@ type RuleEditingData = {
   enabled: boolean;
   isRegex: boolean;
   caseSensitive: boolean;
-  onlyForTTS: boolean;
 };
 
 const RuleItem: React.FC<{
@@ -171,14 +170,6 @@ const RuleItem: React.FC<{
                 onChange={(e) => onEditChange({ caseSensitive: e.target.checked })}
               />
             </label>
-            <label className='flex cursor-pointer items-center gap-2'>
-              <span>{_('Only for TTS')}</span>
-              <Toggle
-                className='toggle-sm'
-                checked={editingData.onlyForTTS}
-                onChange={(e) => onEditChange({ onlyForTTS: e.target.checked })}
-              />
-            </label>
           </div>
         )}
 
@@ -233,7 +224,6 @@ const RuleItem: React.FC<{
           <RuleChip>{scopeLabel}</RuleChip>
           {rule.isRegex && <RuleChip>{_('Regex')}</RuleChip>}
           {rule.caseSensitive !== false && <RuleChip>{_('Case sensitive')}</RuleChip>}
-          {rule.onlyForTTS && <RuleChip>{_('Only for TTS')}</RuleChip>}
         </div>
       </div>
       <div className='absolute end-2 top-2 flex items-center gap-1'>
@@ -391,15 +381,10 @@ export const ProofreadRulesManager: React.FC = () => {
   const [addScope, setAddScope] = useState<Exclude<ProofreadScope, 'selection'>>('book');
   const [addIsRegex, setAddIsRegex] = useState(false);
   const [addCaseSensitive, setAddCaseSensitive] = useState(true);
-  const [addOnlyForTTS, setAddOnlyForTTS] = useState(false);
   const [editing, setEditing] = useState<
     RuleEditingData & {
       id: string | null;
       scope: ProofreadScope | null;
-      // The flag as it was when the edit started. A rule that leaves (or never
-      // had) TTS-only status changes the rendered text, so the viewer has to be
-      // rebuilt; only a TTS-only → TTS-only edit can skip it.
-      wasOnlyForTTS: boolean;
     }
   >({
     id: null,
@@ -409,8 +394,6 @@ export const ProofreadRulesManager: React.FC = () => {
     enabled: true,
     isRegex: false,
     caseSensitive: true,
-    onlyForTTS: false,
-    wasOnlyForTTS: false,
   });
 
   const { singleRules, bookRules } = useReplacementRules(sideBarBookKey);
@@ -432,8 +415,6 @@ export const ProofreadRulesManager: React.FC = () => {
       enabled: !!rule.enabled,
       isRegex: !!rule.isRegex,
       caseSensitive: rule.caseSensitive !== false,
-      onlyForTTS: !!rule.onlyForTTS,
-      wasOnlyForTTS: !!rule.onlyForTTS,
     });
   };
 
@@ -446,8 +427,6 @@ export const ProofreadRulesManager: React.FC = () => {
       enabled: true,
       isRegex: false,
       caseSensitive: true,
-      onlyForTTS: false,
-      wasOnlyForTTS: false,
     });
   };
 
@@ -477,30 +456,24 @@ export const ProofreadRulesManager: React.FC = () => {
       isRegex: editing.isRegex,
       caseSensitive: editing.caseSensitive,
       enabled: editing.enabled,
-      onlyForTTS: editing.onlyForTTS,
+      onlyForTTS: false,
     });
 
     cancelEdit();
 
-    if (!editing.onlyForTTS || !editing.wasOnlyForTTS) {
-      recreateViewer(envConfig, sideBarBookKey);
-    }
+    recreateViewer(envConfig, sideBarBookKey);
   };
 
   const deleteRule = async (rule: ProofreadRule) => {
     if (!sideBarBookKey) return;
     await removeRule(envConfig, sideBarBookKey, rule.id);
-    if (!rule.onlyForTTS) {
-      recreateViewer(envConfig, sideBarBookKey);
-    }
+    recreateViewer(envConfig, sideBarBookKey);
   };
 
   const handleToggle = async (rule: ProofreadRule) => {
     if (!sideBarBookKey) return;
     await toggleRule(envConfig, sideBarBookKey, rule.id);
-    if (!rule.onlyForTTS) {
-      recreateViewer(envConfig, sideBarBookKey);
-    }
+    recreateViewer(envConfig, sideBarBookKey);
   };
 
   const handleAddRule = async () => {
@@ -523,18 +496,13 @@ export const ProofreadRulesManager: React.FC = () => {
       isRegex: addIsRegex,
       caseSensitive: addCaseSensitive,
       enabled: true,
-      onlyForTTS: addOnlyForTTS,
+      onlyForTTS: false,
     });
 
     setAddPattern('');
     setAddReplacement('');
     setAddIsRegex(false);
-    setAddOnlyForTTS(false);
-    // A TTS-only rule never touches the rendered text, so the (expensive)
-    // viewer rebuild would be pure churn.
-    if (!addOnlyForTTS) {
-      recreateViewer(envConfig, sideBarBookKey);
-    }
+    recreateViewer(envConfig, sideBarBookKey);
   };
 
   const handleDragEnd = async (event: DragEndEvent, list: ProofreadRule[]) => {
@@ -660,12 +628,6 @@ export const ProofreadRulesManager: React.FC = () => {
                 label={_('Case sensitive')}
                 checked={addCaseSensitive}
                 onChange={() => setAddCaseSensitive(!addCaseSensitive)}
-              />
-              <SettingsSwitchRow
-                label={_('Only for TTS')}
-                description={_('Changes the spoken text only')}
-                checked={addOnlyForTTS}
-                onChange={() => setAddOnlyForTTS(!addOnlyForTTS)}
               />
             </BoxedList>
             <div className='flex justify-end'>

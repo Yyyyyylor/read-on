@@ -136,15 +136,15 @@ describe('useOpenBook — a missing local file must not delete the cloud copy (#
   });
 });
 
-describe('useOpenBook — audiobooks open in the player, not the reader', () => {
-  it('routes an ABS book straight to /player without touching file-availability logic', async () => {
+describe('useOpenBook — legacy audio links', () => {
+  it('ignores an ABS book without touching file-availability logic', async () => {
     const book = makeBook({ format: 'ABS', filePath: 'abs://srv1/item1' });
 
     const { result, handleBookDownload } = setup();
     await result.current.openBook(book);
     await flushNavigation();
 
-    expect(routerPush).toHaveBeenCalledWith('/player?id=h1');
+    expect(routerPush).not.toHaveBeenCalled();
     expect(navigateToReader).not.toHaveBeenCalled();
     expect(isBookAvailable).not.toHaveBeenCalled();
     expect(handleBookDownload).not.toHaveBeenCalled();

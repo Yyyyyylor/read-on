@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import React from 'react';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import type { Book } from '@/types/book';
@@ -72,12 +72,11 @@ afterEach(() => {
 });
 
 describe('SyncInfoDialog KOSync file name (#7864)', () => {
-  test('shows the file name KOSync hashes, built from the File Name Format', () => {
+  test('hides the filename editor even with legacy filename checksums', () => {
     setUp({});
-    const input = screen.getByRole('textbox', { name: 'File Name' }) as HTMLInputElement;
-    expect(input.value).toBe('Jane Doe - My Book.epub');
+    expect(screen.queryByRole('textbox', { name: 'File Name' })).toBeNull();
+    expect(saveLibraryBooks).not.toHaveBeenCalled();
   });
-
   test.each([
     ['File Content checksums', { checksumMethod: 'binary' as const }],
     ['KOSync off', { enabled: false }],
@@ -86,44 +85,21 @@ describe('SyncInfoDialog KOSync file name (#7864)', () => {
     expect(screen.queryByRole('textbox', { name: 'File Name' })).toBeNull();
   });
 
-  test('shows a name synced in while the dialog is open, and leaves it alone on a blur', () => {
-    setUp({}, makeBook('Old name.epub'));
-    const input = screen.getByRole('textbox', { name: 'File Name' }) as HTMLInputElement;
+  test.each([
+    'Old name.epub',
+    undefined,
+  ])('leaves incoming legacy metadata alone (previous %s)', (previous) => {
+    setUp({}, makeBook(previous));
     syncIn('Synced name.epub');
-    expect(input.value).toBe('Synced name.epub');
-
-    fireEvent.focus(input);
-    fireEvent.blur(input);
+    expect(screen.queryByRole('textbox', { name: 'File Name' })).toBeNull();
     expect(ownName()).toBe('Synced name.epub');
     expect(saveLibraryBooks).not.toHaveBeenCalled();
   });
-
-  test('keeps a draft being typed when a synced name arrives', () => {
-    setUp({}, makeBook('Old name.epub'));
-    const input = screen.getByRole('textbox', { name: 'File Name' }) as HTMLInputElement;
-    fireEvent.change(input, { target: { value: 'Draft.epub' } });
-    syncIn('Synced name.epub');
-    expect(input.value).toBe('Draft.epub');
-  });
-
-  test("saves a typed name as the book's own and lets a format fill it", () => {
+  test('never overwrites a stored filename with a template', () => {
     setUp({}, makeBook('Doe, Jane - My Book.epub'));
-    const input = screen.getByRole('textbox', { name: 'File Name' }) as HTMLInputElement;
-    expect(input.value).toBe('Doe, Jane - My Book.epub');
-
-    fireEvent.change(input, { target: { value: '  Typed name.epub ' } });
-    fireEvent.blur(input);
-    expect(ownName()).toBe('Typed name.epub');
-    expect(input.value).toBe('Typed name.epub');
-
-    fireEvent.click(screen.getByRole('button', { name: 'Original' }));
-    expect(ownName()).toBe('server-name.epub');
-    expect(input.value).toBe('server-name.epub');
-
-    // The name the File Name Format gives is no override: the book follows the
-    // format again.
-    fireEvent.click(screen.getByRole('button', { name: 'Author - Title' }));
-    expect(ownName()).toBeUndefined();
-    expect(input.value).toBe('Jane Doe - My Book.epub');
+    for (const name of ['Original', 'Author - Title'])
+      expect(screen.queryByRole('button', { name })).toBeNull();
+    expect(ownName()).toBe('Doe, Jane - My Book.epub');
+    expect(saveLibraryBooks).not.toHaveBeenCalled();
   });
 });

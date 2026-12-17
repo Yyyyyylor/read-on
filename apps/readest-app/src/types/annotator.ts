@@ -11,6 +11,7 @@ export type AnnotationToolType =
   | 'vocabulary'
   | 'translate'
   | 'tts'
+  | 'selectionAI'
   | 'proofread'
   | 'share'
   | 'shareqr'

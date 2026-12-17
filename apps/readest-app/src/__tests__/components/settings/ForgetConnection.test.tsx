@@ -37,13 +37,9 @@ vi.mock('@/services/sync/providers/webdav/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/services/sync/providers/webdav/client')>()),
   checkConnection: vi.fn(() => new Promise(() => {})),
 }));
-vi.mock('@/services/sync/providers/s3/S3Provider', () => ({
-  createS3Provider: () => ({ list: () => new Promise(() => {}) }),
-}));
 
 import { publishConnectionForget } from '@/services/sync/replicaSettingsSync';
 import WebDAVForm from '@/components/settings/integrations/WebDAVForm';
-import S3Form from '@/components/settings/integrations/S3Form';
 
 const forms = [
   {
@@ -58,27 +54,9 @@ const forms = [
     forgotten: { serverUrl: '', username: '', password: '', rootPath: '/' },
     inputs: { 'webdav-server-url': '', 'webdav-username': '', 'webdav-password': '' },
   },
-  {
-    kind: 's3' as const,
-    Form: S3Form,
-    saved: {
-      endpoint: 'https://s3.example.com',
-      region: 'eu-west-1',
-      bucket: 'books',
-      accessKeyId: 'AKID',
-      secretAccessKey: 'SECRET',
-    },
-    forgotten: { endpoint: '', region: 'auto', bucket: '', accessKeyId: '', secretAccessKey: '' },
-    inputs: {
-      's3-endpoint': '',
-      's3-bucket': '',
-      's3-access-key-id': '',
-      's3-secret-access-key': '',
-    },
-  },
 ];
 
-const setConnection = (kind: 'webdav' | 's3', values: object, enabled = false) =>
+const setConnection = (kind: 'webdav', values: object, enabled = false) =>
   useSettingsStore.setState({
     settings: { version: 1, [kind]: { enabled, deviceId: 'dev-1', ...values } },
   } as never);

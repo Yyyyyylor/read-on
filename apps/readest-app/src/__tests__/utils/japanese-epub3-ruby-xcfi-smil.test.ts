@@ -5,14 +5,7 @@ import { createCfiLocationMatcher, isCfiInLocation } from '@/utils/cfi';
 import { getRenderedTextFromRange, getTextFromRange } from '@/utils/sel';
 import { parseSSMLMarks } from '@/utils/ssml';
 import { getCFIFromXPointerRange, XCFI } from '@/utils/xcfi';
-import {
-  loadMediaOverlaySection,
-  MediaOverlaySection,
-  type NarrationPar,
-} from '@/services/tts/mediaOverlay/MediaOverlaySection';
-import { MediaOverlayClient } from '@/services/tts/mediaOverlay/MediaOverlayClient';
-import { TTSController } from '@/services/tts/TTSController';
-import type { FoliateView } from '@/types/view';
+import { loadMediaOverlaySection } from '@/services/tts/mediaOverlay/MediaOverlaySection';
 
 const parseHtml = (body: string) =>
   new DOMParser().parseFromString(`<!DOCTYPE html><html><body>${body}</body></html>`, 'text/html');
@@ -198,129 +191,6 @@ describe('MediaOverlaySection ruby exclusion & punctuation-only pars', () => {
     expect(section!.sentences[0]!.text).toBe('雨が降る。');
     expect(comparePoint.mock.calls.length).toBeLessThan(20 * n);
     comparePoint.mockRestore();
-  });
-});
-
-describe('MediaOverlayClient & TTSController punctuation-only playback and cleanup', () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
-  });
-
-  it('plays punctuation-only pars and calls destroy() on the active audio clock in invalidatePlayback()', async () => {
-    const destroySpy = vi.fn();
-    const pauseSpy = vi.fn();
-    class FakeDestroyableAudio extends EventTarget {
-      src = '';
-      paused = true;
-      ended = false;
-      currentTime = 0;
-      playbackRate = 1;
-      preservesPitch = true;
-      readyState = 4;
-      play = vi.fn(async () => {
-        this.paused = false;
-      });
-      pause = vi.fn(() => {
-        this.paused = true;
-        pauseSpy();
-      });
-      destroy = destroySpy;
-    }
-
-    vi.stubGlobal('Audio', FakeDestroyableAudio);
-    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:fake-audio');
-    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
-
-    const client = new MediaOverlayClient();
-    await client.init();
-    client.attachSource({
-      loadBlob: vi.fn(async () => new Blob([new Uint8Array(4)])),
-    });
-
-    const doc = parseHtml('<p id="p0">……</p>');
-    const range = doc.createRange();
-    range.selectNodeContents(doc.getElementById('p0')!);
-    const par: NarrationPar = {
-      markName: '0',
-      blockIndex: 0,
-      range,
-      text: '……',
-      audioHref: 'a.mp3',
-      clipBegin: 0,
-      clipEnd: 2,
-    };
-    const section = new MediaOverlaySection([par], 'ja');
-    client.setSection(section);
-
-    const controller = new AbortController();
-    const iter = client.speak(section.ssmlForBlock(0)!, controller.signal);
-    const first = await iter.next();
-    expect(first.done).toBe(false);
-    expect(first.value?.mark).toBe('0');
-
-    client.invalidatePlayback();
-    expect(pauseSpy).toHaveBeenCalledTimes(1);
-    expect(destroySpy).toHaveBeenCalledTimes(1);
-    controller.abort();
-  });
-
-  it('does not skip punctuation-only EPUB3 Media Overlay blocks in TTSController', async () => {
-    const spokenSsmls: string[] = [];
-    const doc = parseHtml('<p id="p0">……</p>');
-    const range = doc.createRange();
-    range.selectNodeContents(doc.getElementById('p0')!);
-    const par: NarrationPar = {
-      markName: '0',
-      blockIndex: 0,
-      range,
-      text: '……',
-      audioHref: 'a.mp3',
-      clipBegin: 0,
-      clipEnd: 2,
-    };
-    const section = new MediaOverlaySection([par], 'ja');
-    const ssml = section.ssmlForBlock(0)!;
-
-    const fakeView = {
-      book: {
-        sections: [{ mediaOverlay: { href: 'OEBPS/ch1.smil' } }],
-        loadBlob: vi.fn(async () => new Blob([new Uint8Array(4)])),
-      },
-      tts: {
-        start: () => ssml,
-        next: () => null,
-        prev: () => null,
-        setMark: vi.fn(),
-        highlight: vi.fn(),
-        getLastRange: () => range,
-      },
-      initTTS: vi.fn(async () => {}),
-      renderer: {
-        getContents: () => [{ doc, index: 0 }],
-      },
-    } as unknown as FoliateView;
-
-    const controller = new TTSController({ getConfig: () => ({}) } as never, fakeView);
-    const moClient = controller.ttsMediaOverlayClient;
-    moClient.setSection(section);
-    // Preloading runs the client too: count only the call that plays.
-    vi.spyOn(moClient, 'speak').mockImplementation(async function* (inputSsml, _signal, preload) {
-      if (!preload) spokenSsmls.push(inputSsml);
-      yield { code: 'boundary', mark: '0', message: 'mark' };
-      yield { code: 'end', message: 'done' };
-    });
-    vi.spyOn(controller, 'initViewTTS').mockResolvedValue();
-
-    // Activate Media Overlay narration (textHighlight: true => usesAudioTransport() is false)
-    controller.ttsClient = moClient;
-    controller.state = 'playing';
-    expect(controller.narrationActive).toBe(true);
-    expect(controller.usesAudioTransport()).toBe(false);
-
-    await controller.speak(ssml);
-    await vi.waitFor(() => expect(spokenSsmls).toEqual([ssml]));
-    await controller.shutdown();
   });
 });
 

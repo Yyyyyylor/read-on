@@ -1,6 +1,5 @@
 import clsx from 'clsx';
 import React, { useEffect, useState } from 'react';
-import { useAppRouter } from '@/hooks/useAppRouter';
 import { useEnv } from '@/context/EnvContext';
 import { useAuth } from '@/context/AuthContext';
 import { useReaderStore } from '@/store/readerStore';
@@ -22,7 +21,6 @@ import { DEFAULT_PROMPT_ID, isCustomTranslatorName } from '@/services/translator
 import { useCustomTranslatorStore } from '@/store/customTranslatorStore';
 import { getLocale } from '@/utils/misc';
 import { isCustomTranslatorAllowed } from '@/utils/access';
-import { navigateToLogin, navigateToProfile } from '@/utils/nav';
 import { useResetViewSettings } from '@/hooks/useResetSettings';
 import {
   MIN_TRANSLATION_OPACITY,
@@ -49,8 +47,7 @@ import { PiTranslate } from 'react-icons/pi';
 
 const LangPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterReset }) => {
   const _ = useTranslation();
-  const router = useAppRouter();
-  const { token, user } = useAuth();
+  const { token } = useAuth();
   const { envConfig } = useEnv();
   const hasPremium = isCustomTranslatorAllowed(token);
   const { settings, applyUILanguage, activeSettingsItemId, setActiveSettingsItemId } =
@@ -72,7 +69,6 @@ const LangPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterReset 
   const customTranslators = useCustomTranslatorStore((s) => s.translators);
   const prompts = useCustomTranslatorStore((s) => s.prompts);
   const [showTranslateSource, setShowTranslateSource] = useState(viewSettings.showTranslateSource);
-  const [ttsReadAloudText, setTtsReadAloudText] = useState(viewSettings.ttsReadAloudText);
   const [translationFont, setTranslationFont] = useState<string>(
     viewSettings.translationFont ?? '',
   );
@@ -133,7 +129,6 @@ const LangPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterReset 
       translateTargetLang: setTranslateTargetLang,
       translationPromptId: setTranslationPromptId,
       showTranslateSource: setShowTranslateSource,
-      ttsReadAloudText: setTtsReadAloudText,
       translationFont: setTranslationFont,
       translationFontStyle: setTranslationFontStyle,
       translationFontSize: setTranslationFontSize,
@@ -221,12 +216,8 @@ const LangPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterReset 
     setViewSettings(bookKey, { ...viewSettings });
   };
 
-  // Custom translators are premium: everyone else is routed to the plans page
-  // (or sign-in) instead of the sub-page.
   const handleOpenCustomTranslators = () => {
-    if (hasPremium) setShowCustomTranslators(true);
-    else if (user) navigateToProfile(router);
-    else navigateToLogin(router);
+    setShowCustomTranslators(true);
   };
 
   const translationFontOptions = [
@@ -267,20 +258,6 @@ const LangPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterReset 
     saveViewSettings(envConfig, bookKey, 'translateTargetLang', option, false, false);
     viewSettings.translateTargetLang = option;
     setViewSettings(bookKey, { ...viewSettings });
-  };
-
-  const handleSelectTTSText = (event: React.ChangeEvent<HTMLSelectElement>) => {
-    const option = event.target.value;
-    setTtsReadAloudText(option);
-    saveViewSettings(envConfig, bookKey, 'ttsReadAloudText', option, false, false);
-  };
-
-  const getTTSTextOptions = () => {
-    return [
-      { value: 'both', label: _('Source and Translated') },
-      { value: 'translated', label: _('Translated Only') },
-      { value: 'source', label: _('Source Only') },
-    ];
   };
 
   useEffect(() => {
@@ -327,12 +304,6 @@ const LangPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterReset 
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showTranslateSource]);
-
-  useEffect(() => {
-    if (ttsReadAloudText === viewSettings.ttsReadAloudText) return;
-    saveViewSettings(envConfig, bookKey, 'ttsReadAloudText', ttsReadAloudText, false, false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ttsReadAloudText]);
 
   useEffect(() => {
     if (translationFont === (viewSettings.translationFont ?? '')) return;
@@ -508,14 +479,6 @@ const LangPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterReset 
           checked={showTranslateSource}
           onChange={() => setShowTranslateSource(!showTranslateSource)}
         />
-        <SettingsRow label={_('TTS Text')} data-setting-id='settings.language.ttsTextTranslation'>
-          <SettingsSelect
-            value={ttsReadAloudText}
-            onChange={handleSelectTTSText}
-            ariaLabel={_('TTS Text')}
-            options={getTTSTextOptions()}
-          />
-        </SettingsRow>
         <SettingsRow
           label={_('Translation Service')}
           data-setting-id='settings.language.translationProvider'

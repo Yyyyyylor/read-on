@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { useEnv } from '@/context/EnvContext';
 import { useSyncContext } from '@/context/SyncContext';
 import { SyncData, SyncOp, SyncResult, SyncType } from '@/libs/sync';
 import { recordFlow } from '@/services/sync/dataFlow/log';
 import type { FlowDirection } from '@/services/sync/dataFlow/types';
+import { isReadestCloudEnabled } from '@/services/sync/cloudSyncProvider';
 import { isSyncCategoryEnabled } from '@/services/sync/syncCategories';
 import { useSettingsStore } from '@/store/settingsStore';
 import { useBookDataStore } from '@/store/bookDataStore';
@@ -13,7 +13,6 @@ import { transformBookNoteFromDB } from '@/utils/transform';
 import { transformBookFromDB } from '@/utils/transform';
 import { DBBook, DBBookConfig, DBBookNote } from '@/types/records';
 import { Book, BookConfig, BookDataRecord, BookNote } from '@/types/book';
-import { navigateToLogin } from '@/utils/nav';
 import { useReaderStore } from '@/store/readerStore';
 
 const transformsFromDB = {
@@ -125,7 +124,6 @@ export async function pullBooksPaged(
 
 const ONE_DAY_IN_MS = 24 * 60 * 60 * 1000;
 export function useSync(bookKey?: string) {
-  const router = useRouter();
   const { envConfig } = useEnv();
   const { settings, setSettings, saveSettings } = useSettingsStore();
   const getConfig = useBookDataStore((s) => s.getConfig);
@@ -212,6 +210,9 @@ export function useSync(bookKey?: string) {
     bookId?: string,
     metaHash?: string,
   ) => {
+    if (!isReadestCloudEnabled(useSettingsStore.getState().settings)) {
+      return 0;
+    }
     setSyncing(true);
     setSyncError(null);
 
@@ -287,7 +288,6 @@ export function useSync(bookKey?: string) {
         if (err.message.includes('Not authenticated') && latest.keepLogin) {
           latest.keepLogin = false;
           setSettings(latest);
-          navigateToLogin(router);
         }
         setSyncError(err.message || `Error pulling ${type}`);
       } else {
@@ -307,6 +307,9 @@ export function useSync(bookKey?: string) {
   };
 
   const pushChanges = async (payload: SyncData): Promise<boolean> => {
+    if (!isReadestCloudEnabled(useSettingsStore.getState().settings)) {
+      return false;
+    }
     setSyncing(true);
     setSyncError(null);
     const pushedTypes = (['books', 'configs', 'notes'] as const).filter((type) => payload[type]);
@@ -338,6 +341,7 @@ export function useSync(bookKey?: string) {
 
   const syncBooks = useCallback(
     async (books?: Book[], op: SyncOp = 'both', since?: number) => {
+      if (!isReadestCloudEnabled(useSettingsStore.getState().settings)) return;
       if (!lastSyncedAtInited) return;
       if (!isSyncCategoryEnabled('book')) return;
       if ((op === 'push' || op === 'both') && books?.length) {
@@ -359,6 +363,7 @@ export function useSync(bookKey?: string) {
 
   const syncConfigs = useCallback(
     async (bookConfigs?: BookConfig[], bookId?: string, metaHash?: string, op: SyncOp = 'both') => {
+      if (!isReadestCloudEnabled(useSettingsStore.getState().settings)) return;
       if (!bookId && !lastSyncedAtInited) return;
       if (!isSyncCategoryEnabled('progress')) return;
       if ((op === 'push' || op === 'both') && bookConfigs?.length) {
@@ -384,6 +389,7 @@ export function useSync(bookKey?: string) {
 
   const syncNotes = useCallback(
     async (bookNotes?: BookNote[], bookId?: string, metaHash?: string, op: SyncOp = 'both') => {
+      if (!isReadestCloudEnabled(useSettingsStore.getState().settings)) return;
       if (!lastSyncedAtInited) return;
       if (!isSyncCategoryEnabled('note')) return;
       let pushed: boolean | undefined;

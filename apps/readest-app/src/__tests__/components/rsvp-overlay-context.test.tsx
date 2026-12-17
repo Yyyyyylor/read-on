@@ -641,7 +641,7 @@ describe('RSVPOverlay — playback control layout (#4585, regressed by #4589)', 
   // of the transport, hiding the audio button behind "skip forward 15" on narrow
   // phones. Keeping all three as siblings of the play button is what prevents the
   // overlap, so assert the structure here (jsdom can't measure the overlap).
-  test('audio toggle and settings flank the transport in the same flex row', () => {
+  test('settings stay in the transport row without an audio toggle', () => {
     const state = buildState({
       words: [{ text: 'hello', orpIndex: 1, pauseMultiplier: 1 }],
       currentIndex: 0,
@@ -651,13 +651,10 @@ describe('RSVPOverlay — playback control layout (#4585, regressed by #4589)', 
     const audioButton = container.querySelector('[aria-label="Play audio"]') as HTMLElement;
     const settingsButton = container.querySelector('[aria-label="Settings"]') as HTMLElement;
     const playButton = container.querySelector('[aria-label="Play"]') as HTMLElement;
-    expect(audioButton).not.toBeNull();
+    expect(audioButton).toBeNull();
     expect(settingsButton).not.toBeNull();
     expect(playButton).not.toBeNull();
 
-    // All three share the play button's parent (the single flex row) — the audio
-    // toggle and settings are not tucked into a separate absolute cluster.
-    expect(audioButton.parentElement).toBe(playButton.parentElement);
     expect(settingsButton.parentElement).toBe(playButton.parentElement);
   });
 
@@ -679,9 +676,9 @@ describe('RSVPOverlay — playback control layout (#4585, regressed by #4589)', 
 
     expect(decrease.className).toContain('max-[350px]:hidden');
     expect(increase.className).toContain('max-[350px]:hidden');
-    // Transport, audio toggle and settings must remain visible at any width.
+    // Transport and settings must remain visible at any width.
     expect(play.className).not.toContain('max-[350px]:hidden');
-    expect(audio.className).not.toContain('max-[350px]:hidden');
+    expect(audio).toBeNull();
     expect(settings.className).not.toContain('max-[350px]:hidden');
   });
 
@@ -697,7 +694,8 @@ describe('RSVPOverlay — playback control layout (#4585, regressed by #4589)', 
     const playButton = container.querySelector('[aria-label="Play"]') as HTMLElement;
     const audioButton = container.querySelector('[aria-label="Play audio"]') as HTMLElement;
     expect(playButton.parentElement!.className).not.toContain('absolute');
-    expect(audioButton.parentElement!.className).not.toContain('absolute');
+    expect(audioButton).toBeNull();
+    expect(playButton.parentElement!.parentElement!.className).not.toContain('absolute');
   });
 });
 

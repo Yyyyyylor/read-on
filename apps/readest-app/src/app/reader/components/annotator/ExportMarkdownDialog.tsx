@@ -898,7 +898,7 @@ const ExportMarkdownDialog: React.FC<ExportMarkdownDialogProps> = ({
                           </li>
                           <li className='ms-8'>
                             <code className='bg-base-300 rounded-sm px-1'>annotation.appLink</code>{' '}
-                            - {_('App deeplink (readest://)')}
+                            - {_('App deeplink (readon://)')}
                           </li>
                           <li className='ms-8'>
                             <code className='bg-base-300 rounded-sm px-1'>annotation.webLink</code>{' '}

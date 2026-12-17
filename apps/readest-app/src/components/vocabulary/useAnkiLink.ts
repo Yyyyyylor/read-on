@@ -1,7 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useRouter } from 'next/navigation';
 
-import { useAuth } from '@/context/AuthContext';
 import { useEnv } from '@/context/EnvContext';
 import { useQuotaStats } from '@/hooks/useQuotaStats';
 import { useTranslation } from '@/hooks/useTranslation';
@@ -50,7 +48,6 @@ import { hintProviders } from '@/services/vocabulary/hintSources';
 import type { AnkiProfileSettings, VocabularyEntry } from '@/services/vocabulary/types';
 import { isAnkiAllowed } from '@/utils/access';
 import { eventDispatcher } from '@/utils/event';
-import { navigateToLogin, navigateToProfile } from '@/utils/nav';
 
 /** Anki calls a review card mature from a 21-day interval. */
 const MATURE_INTERVAL = 21;
@@ -146,9 +143,7 @@ export interface AnkiImportState {
  */
 export const useAnkiLink = () => {
   const _ = useTranslation();
-  const router = useRouter();
   const { appService, envConfig } = useEnv();
-  const { user } = useAuth();
   const { userProfilePlan, customizationPurchased } = useQuotaStats();
   const [status, setStatus] = useState<{ installed: boolean; granted: boolean } | null>(null);
   const [importState, setImportState] = useState<AnkiImportState | null>(null);
@@ -171,22 +166,12 @@ export const useAnkiLink = () => {
   }, [isAndroid]);
 
   const entitled = isAnkiAllowed(userProfilePlan ?? 'free', customizationPurchased);
-  // Only badge users who can't use it yet: signed out, or a resolved plan
-  // without it. Never an entitled user, or one whose plan is still loading.
-  const premiumBadge =
-    !entitled && (!user || userProfilePlan !== undefined) ? _('Premium') : undefined;
 
   // Results use `success`: unlike `info`, it wraps instead of cutting a summary off.
   const toast = (type: 'success' | 'warning' | 'error', message: string) =>
     eventDispatcher.dispatch('toast', { type, message, timeout: 3000 });
 
-  /** True when the reader may go on; otherwise sends them to sign in or to the plans. */
-  const guard = (): boolean => {
-    if (entitled) return true;
-    if (!user) navigateToLogin(router);
-    else if (userProfilePlan !== undefined) navigateToProfile(router);
-    return false;
-  };
+  const guard = () => entitled;
 
   // Read on every tap: access can be revoked, or AnkiDroid removed, at any time.
   const ready = async (): Promise<boolean> => {
@@ -554,8 +539,8 @@ export const useAnkiLink = () => {
   };
 
   return {
-    available: !!status?.installed,
-    premiumBadge,
+    available: entitled && !!status?.installed,
+    premiumBadge: undefined,
     syncing,
     sync,
     openImport,

@@ -999,3 +999,11 @@ describe('mergeRestoredSettings', () => {
     });
   });
 });
+
+it('omits native SFTP state even for credential backups and ignores it on restore', () => {
+  const synthetic = { ...makeSettings(), sftp: { enabled: true, privateKey: 'synthetic-marker' } };
+  expect(sanitizeSettingsForBackup(synthetic, { includeCredentials: true })).not.toHaveProperty(
+    'sftp',
+  );
+  expect(mergeRestoredSettings(makeSettings(), synthetic)).not.toHaveProperty('sftp');
+});

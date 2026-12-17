@@ -1,0 +1,43 @@
+.signature {
+  pointer-events: none;
+  position: fixed;
+  bottom: 16%;
+  inset-inline: 0;
+  z-index: 49;
+  display: grid;
+  justify-items: center;
+  font:
+    italic 16px Georgia,
+    serif;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .page {
+    transform-origin: 39px 6px;
+    animation: turn 160ms ease-out both;
+  }
+  .mark {
+    animation: fall 170ms 50ms ease-out both;
+  }
+  .signature span {
+    animation: appear 140ms 120ms both;
+  }
+}
+@keyframes turn {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+@keyframes fall {
+  from {
+    transform: translateY(-15px);
+    opacity: 0;
+  }
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}

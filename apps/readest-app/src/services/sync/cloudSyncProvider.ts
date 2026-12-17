@@ -1,27 +1,15 @@
 import type { SystemSettings } from '@/types/settings';
 import type { UserPlan } from '@/types/quota';
-import { isCloudSyncAllowed } from '@/utils/access';
 import type { FileSyncBackendKind } from '@/services/sync/file/providerRegistry';
 
-/**
- * The cloud sync provider kind for library data (book files, book rows,
- * progress, notes). 'readest' is the native Readest Cloud; the others are
- * the third-party file-sync backends.
- *
- * Providers are INDEPENDENT (#5062): any subset may sync the library at once,
- * including none. Readest Cloud's flag has a derived default so an absent value
- * reproduces the old exclusive behaviour; every third-party backend is a plain
- * per-device `enabled` flag. Custom fonts follow the same selection (#7793).
- * Other account-level data (settings replicas, reading stats, dictionaries,
- * translations) always syncs via Readest Cloud while signed in, regardless of
- * this selection.
- */
+// Retain legacy provider names so imported settings can be read. Only the
+// explicit file-backend allowlist below can activate a transport.
 export type CloudSyncProviderKind = 'readest' | FileSyncBackendKind;
 
 /** Settings slice key for a third-party backend kind. */
 export const settingsKeyForBackend = (
   kind: FileSyncBackendKind,
-): 'webdav' | 'googleDrive' | 's3' | 'onedrive' | 'icloud' =>
+): 'sftp' | 'webdav' | 'googleDrive' | 's3' | 'onedrive' | 'icloud' =>
   kind === 'gdrive' ? 'googleDrive' : kind;
 
 /** Providers whose saved connection the Integrations page can Forget (#7799). */
@@ -55,31 +43,44 @@ export const withConnectionForgotten = (
 
 /** Human-readable provider name (product names — deliberately untranslated). */
 export const cloudProviderDisplayName = (kind: CloudSyncProviderKind): string =>
-  kind === 'gdrive'
-    ? 'Google Drive'
-    : kind === 'webdav'
-      ? 'WebDAV'
-      : kind === 's3'
-        ? 'S3'
-        : kind === 'onedrive'
-          ? 'OneDrive'
-          : kind === 'icloud'
-            ? 'iCloud'
-            : 'Readest Cloud';
+  kind === 'sftp'
+    ? 'SFTP'
+    : kind === 'gdrive'
+      ? 'Google Drive'
+      : kind === 'webdav'
+        ? 'WebDAV'
+        : kind === 's3'
+          ? 'S3'
+          : kind === 'onedrive'
+            ? 'OneDrive'
+            : kind === 'icloud'
+              ? 'iCloud'
+              : 'Readest Cloud';
+
+/**
+ * SFTP is registered but cannot run until native and server qualification.
+ */
+export const SUPPORTED_FILE_SYNC_BACKENDS: readonly FileSyncBackendKind[] = ['webdav'];
+
+export const isSupportedFileSyncBackend = (kind: FileSyncBackendKind): boolean =>
+  SUPPORTED_FILE_SYNC_BACKENDS.includes(kind);
 
 /**
  * The third-party backends the user has switched on, in a STABLE order that
  * every loop, list, and sync pass in the app relies on.
+ *
+ * Only backends in {@link SUPPORTED_FILE_SYNC_BACKENDS} are returned; legacy
+ * `enabled` flags for other providers are ignored.
  */
 export const getEnabledFileSyncBackends = (
   settings: SystemSettings | null | undefined,
 ): FileSyncBackendKind[] => {
   const enabled: FileSyncBackendKind[] = [];
-  if (settings?.webdav?.enabled) enabled.push('webdav');
-  if (settings?.googleDrive?.enabled) enabled.push('gdrive');
-  if (settings?.s3?.enabled) enabled.push('s3');
-  if (settings?.onedrive?.enabled) enabled.push('onedrive');
-  if (settings?.icloud?.enabled) enabled.push('icloud');
+  if (settings?.webdav?.enabled && isSupportedFileSyncBackend('webdav')) {
+    enabled.push('webdav');
+  } else if (settings?.sftp?.enabled && isSupportedFileSyncBackend('sftp')) {
+    enabled.push('sftp');
+  }
   return enabled;
 };
 
@@ -88,17 +89,13 @@ export const hasAnyThirdPartyEnabled = (settings: SystemSettings | null | undefi
   getEnabledFileSyncBackends(settings).length > 0;
 
 /**
- * Whether Readest Cloud syncs the library channels on this device.
+ * Whether Readest Cloud syncs on this device.
  *
- * The `??` is load-bearing: an absent `readestCloud.enabled` reproduces the
- * pre-#5062 exclusive derivation (Readest Cloud owned the library exactly when
- * no third-party provider was enabled), so upgrading users need no migration
- * and disconnecting the last third-party provider still falls back to Readest
- * Cloud. Once the user touches a Cloud Sync checkbox the flag is explicit and
- * wins.
+ * Readest Cloud background sync is unconditionally disabled regardless of any
+ * persisted `readestCloud.enabled` or third-party backend flags.
  */
-export const isReadestCloudEnabled = (settings: SystemSettings | null | undefined): boolean =>
-  settings?.readestCloud?.enabled ?? !hasAnyThirdPartyEnabled(settings);
+export const isReadestCloudEnabled = (_settings?: SystemSettings | null | undefined): boolean =>
+  false;
 
 /** Every provider syncing the library on this device, Readest Cloud first. */
 export const getCloudSyncProviders = (
@@ -163,19 +160,11 @@ export const isStandaloneWebDAV = () => process.env['NEXT_PUBLIC_READ_ON_WEBDAV'
 
 export const resolveCloudSyncGate = (
   settings: SystemSettings | null | undefined,
-  plan: UserPlan = cachedUserPlan,
-  customizationPurchased: boolean = cachedCustomizationPurchased,
+  _plan: UserPlan = cachedUserPlan,
+  _customizationPurchased: boolean = cachedCustomizationPurchased,
 ): CloudSyncGate => {
   const backends = getEnabledFileSyncBackends(settings);
-  const paused = backends.length > 0 && !isCloudSyncAllowed(plan, customizationPurchased);
-  if (paused && isStandaloneWebDAV() && backends.includes('webdav')) {
-    return { readest: isReadestCloudEnabled(settings), backends: ['webdav'], paused: false };
-  }
-  return {
-    readest: isReadestCloudEnabled(settings),
-    backends,
-    paused,
-  };
+  return { readest: false, backends, paused: false };
 };
 
 /** The backends that may actually run right now (empty when paused). */

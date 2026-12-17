@@ -930,37 +930,37 @@ describe('library bookshelf integration', () => {
     expect(screen.queryByTestId(emptyShelf.id)).toBeNull();
     expect(screen.getByTestId('default')).toBeTruthy();
   });
-  it('moves a newly finished audiobook out of an earlier exclusive shelf and back when reopened', () => {
-    const audio = bookshelfSchema.parse({
-      ...createBookshelf('Audiobooks'),
+  it('moves a newly finished book out of an earlier exclusive shelf and back when reopened', () => {
+    const custom = bookshelfSchema.parse({
+      ...createBookshelf('Custom'),
       exclusive: true,
       filters: {
         type: 'group',
         match: 'all',
         children: [
-          { type: 'rule', field: 'audio', kind: 'boolean', operator: 'equals', value: true },
+          { type: 'rule', field: 'title', kind: 'text', operator: 'equals', value: 'Book 0' },
         ],
       },
     });
     configure([
-      audio,
+      custom,
       ...defaultBookshelves(DEFAULT_SYSTEM_SETTINGS).map((s) =>
         s.id === 'finished' ? { ...s, enabled: true, exclusive: true } : s,
       ),
     ]);
-    const audioBooks: Book[] = [{ ...books[0]!, format: 'ABS', readingStatus: 'reading' }];
-    useLibraryStore.setState({ library: audioBooks });
-    const { rerender } = render(<Bookshelf {...props} libraryBooks={audioBooks} />);
-    expect(screen.getByTestId(audio.id).textContent).toBe('Book 0');
+    const shelfBooks: Book[] = [{ ...books[0]!, format: 'EPUB', readingStatus: 'reading' }];
+    useLibraryStore.setState({ library: shelfBooks });
+    const { rerender } = render(<Bookshelf {...props} libraryBooks={shelfBooks} />);
+    expect(screen.getByTestId(custom.id).textContent).toBe('Book 0');
     expect(screen.queryByTestId('finished')).toBeNull();
-    const finishedBooks: Book[] = [{ ...audioBooks[0]!, readingStatus: 'finished' }];
+    const finishedBooks: Book[] = [{ ...shelfBooks[0]!, readingStatus: 'finished' }];
     act(() => useLibraryStore.setState({ library: finishedBooks }));
     rerender(<Bookshelf {...props} libraryBooks={finishedBooks} />);
-    expect(screen.queryByTestId(audio.id)).toBeNull();
+    expect(screen.queryByTestId(custom.id)).toBeNull();
     expect(screen.getByTestId('finished').textContent).toBe('Book 0');
-    act(() => useLibraryStore.setState({ library: audioBooks }));
-    rerender(<Bookshelf {...props} libraryBooks={audioBooks} />);
-    expect(screen.getByTestId(audio.id).textContent).toBe('Book 0');
+    act(() => useLibraryStore.setState({ library: shelfBooks }));
+    rerender(<Bookshelf {...props} libraryBooks={shelfBooks} />);
+    expect(screen.getByTestId(custom.id).textContent).toBe('Book 0');
     expect(screen.queryByTestId('finished')).toBeNull();
   });
   it('refreshes relative filters at midnight and after returning from sleep', () => {
@@ -1418,18 +1418,18 @@ describe('library bookshelf integration', () => {
     expect(mocks.router.replace).not.toHaveBeenCalled();
   });
   it('spans the whole library for a group opened without a shelf', () => {
-    const audio = bookshelfSchema.parse({
-      ...createBookshelf('Audiobooks'),
+    const custom = bookshelfSchema.parse({
+      ...createBookshelf('Custom'),
       exclusive: true,
       filters: {
         type: 'group',
         match: 'all',
         children: [
-          { type: 'rule', field: 'audio', kind: 'boolean', operator: 'equals', value: true },
+          { type: 'rule', field: 'title', kind: 'text', operator: 'equals', value: 'Book 0' },
         ],
       },
     });
-    configure([audio, ...defaultBookshelves(DEFAULT_SYSTEM_SETTINGS)]);
+    configure([custom, ...defaultBookshelves(DEFAULT_SYSTEM_SETTINGS)]);
     useSettingsStore.setState({
       settings: { ...useSettingsStore.getState().settings, libraryGroupBy: 'author' },
     });
@@ -1443,9 +1443,11 @@ describe('library bookshelf integration', () => {
     )!;
     mocks.params = new URLSearchParams({ groupBy: 'author', group: group.id });
     const { rerender } = render(<Bookshelf {...props} isSelectMode={false} libraryBooks={mixed} />);
-    expect(screen.getByRole('button', { name: 'Audio book' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Book 0' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Audio book' })).toBeNull();
     mocks.params = new URLSearchParams({ groupBy: 'author', group: group.id, shelf: 'default' });
     rerender(<Bookshelf {...props} isSelectMode={false} libraryBooks={mixed} />);
+    expect(screen.queryByRole('button', { name: 'Book 0' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Audio book' })).toBeNull();
   });
   it('keeps global search complete when Default is disabled and an exclusive carousel has a legacy limit', () => {

@@ -1,4 +1,5 @@
 // @vitest-environment node
+import * as policy from '@/services/sync/cloudSyncProvider';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 
 vi.mock('@/services/environment', async (importOriginal) => ({
@@ -57,7 +58,18 @@ beforeEach(() => {
   vi.mocked(fetchWithAuth).mockReset();
 });
 
+test('closed destination does not list even one page', async () => {
+  expect(await createReadestCloudDestination({} as AppService).list('h', 'tts')).toBeNull();
+  expect(fetchWithAuth).not.toHaveBeenCalled();
+});
 describe('a book with more than one page of cloud files', () => {
+  // This suite exercises the retained algorithm against the in-memory client.
+  // The actual application policy is tested separately, without this spy.
+  beforeEach(() => {
+    const channel = vi.spyOn(policy, 'isReadestCloudEnabled').mockReturnValue(true);
+    return () => channel.mockRestore();
+  });
+
   // No upload was cut off midway.
   const noOutbox = { readDirectory: async () => [] } as unknown as AppService;
 
