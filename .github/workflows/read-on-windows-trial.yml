@@ -52,6 +52,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git config --global core.longpaths true
           cd apps/readest-app
           pnpm build
           pnpm tauri build --target x86_64-pc-windows-msvc --features sftp-trial --bundles nsis --config src-tauri/private-trial.json
