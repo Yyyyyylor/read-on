@@ -1,10 +1,15 @@
 import { preserveNoteRevisions } from './noteRecovery';
-import { Book } from '@/types/book';
+import { deserializeConfig } from '@/utils/serializer';
+import {
+  DEFAULT_BOOK_SEARCH_CONFIG,
+  DEFAULT_FIXED_LAYOUT_VIEW_SETTINGS,
+} from '@/services/constants';
+import { Book, FIXED_LAYOUT_FORMATS } from '@/types/book';
 import { AppService, BaseDir } from '@/types/system';
 import { SystemSettings } from '@/types/settings';
 import { EnvConfigType } from '@/services/environment';
 import { useLibraryStore } from '@/store/libraryStore';
-import { getCoverFilename, getLocalBookFilename } from '@/utils/book';
+import { getConfigFilename, getCoverFilename, getLocalBookFilename } from '@/utils/book';
 import { LocalStore } from './localStore';
 
 /**
@@ -68,7 +73,21 @@ export const createAppLocalStore = ({
 }): LocalStore => ({
   preserveNoteRevisions: (hash, local, remote) =>
     preserveNoteRevisions(appService, hash, local, remote),
-  loadConfig: (book) => appService.loadBookConfig(book, settings),
+  loadConfig: async (book) => {
+    const path = getConfigFilename(book);
+    if (!(await appService.exists(path, 'Books', true))) return null;
+    const raw = await appService.readFile(path, 'Books', 'text');
+    if (typeof raw !== 'string') throw new Error('Cannot read local book config');
+    const config = deserializeConfig(
+      raw,
+      {
+        ...settings.globalViewSettings,
+        ...(FIXED_LAYOUT_FORMATS.has(book.format) ? DEFAULT_FIXED_LAYOUT_VIEW_SETTINGS : {}),
+      },
+      DEFAULT_BOOK_SEARCH_CONFIG,
+    );
+    return config;
+  },
   saveBookConfig: (book, config) => appService.saveBookConfig(book, config, settings),
 
   loadBookFile: async (book) => {

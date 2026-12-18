@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, test, vi } from 'vitest';
 
-import type { Book } from '@/types/book';
+import type { Book, BookConfig, BookNote } from '@/types/book';
 import { FileSyncEngine } from '@/services/sync/file/engine';
 import type { FileSyncProvider } from '@/services/sync/file/provider';
 import type { LocalStore } from '@/services/sync/file/localStore';
@@ -10,7 +10,7 @@ import type { RemoteLibraryIndex } from '@/services/sync/file/wire';
 /**
  * #4860: WebDAV deletions must propagate. Three behaviours are exercised here:
  *   1. a peer's tombstone deletes the book locally (edit-wins-over-delete guard),
- *   2. the deleted book's remote hash directory is GC'd off the server,
+ *   2. the deleted book's remote hash directory is retained on the server,
  *   3. a tombstone for a book this device never had survives the index re-push
  *      (otherwise the deletion would silently vanish from library.json).
  */
@@ -158,7 +158,7 @@ describe('FileSyncEngine.syncLibrary — deletion propagation (#4860)', () => {
     expect(res.booksDeleted).toBe(0);
   });
 
-  test('GCs the remote hash directory when the tombstone explicitly authorizes file deletion', async () => {
+  test('publishes only the tombstone even with old delete authorization', async () => {
     const captured: Captured = { writes: [], deletedDirs: [] };
     const provider = fakeProvider({
       readText: async () => null, // fresh remote index
@@ -182,9 +182,11 @@ describe('FileSyncEngine.syncLibrary — deletion propagation (#4860)', () => {
       deviceId: 'd',
     });
 
-    expect(captured.deletedDirs).toContain('/Readest/books/h1');
+    expect(captured.deletedDirs).toEqual([]);
     const pushed = JSON.parse(libraryWrite(captured)!.body) as RemoteLibraryIndex;
-    expect(pushed.books.find((book) => book.hash === 'h1')?.fileSyncDeletionRequestedAt).toBe(100);
+    expect(
+      pushed.books.find((book) => book.hash === 'h1')?.fileSyncDeletionRequestedAt,
+    ).toBeUndefined();
   });
 
   test('does not GC provider bytes for an ambiguous tombstone without explicit file-delete intent (#5695)', async () => {
@@ -357,7 +359,7 @@ describe('FileSyncEngine.syncLibrary — a deleted book must stay deleted', () =
     expect(res.booksAdded).toBe(0);
   });
 
-  test('the run after publishing a deletion lists again and removes the folder', async () => {
+  test('the run after publishing a deletion lists again and retains the folder', async () => {
     const captured: Captured = { writes: [], deletedDirs: [] };
     let index = JSON.stringify(makeIndex([makeBook('h1', { updatedAt: 100 })]));
     const list = vi.fn(bookDirListing);
@@ -389,7 +391,171 @@ describe('FileSyncEngine.syncLibrary — a deleted book must stay deleted', () =
     index = captured.writes.find((w) => w.path.endsWith('library.json'))!.body;
     await engine.syncLibrary([deleted], options);
 
-    expect(captured.deletedDirs).toEqual(['/Readest/books/h1']);
+    expect(captured.deletedDirs).toEqual([]);
+  });
+
+  test('send-only cannot republish a deletion older than a live remote row', async () => {
+    const captured: Captured = { writes: [], deletedDirs: [] };
+    const provider = fakeProvider({
+      readText: indexOnly([makeBook('h1', { updatedAt: 400 })]),
+      captured,
+    });
+    await new FileSyncEngine(provider, fakeStore()).syncLibrary(
+      [makeBook('h1', { updatedAt: 100, deletedAt: 100 }), makeBook('other')],
+      { strategy: 'send', syncBooks: false, deviceId: 'd' },
+    );
+    const index: RemoteLibraryIndex = JSON.parse(libraryWrite(captured)!.body);
+    const row = index.books.find((book) => book.hash === 'h1')!;
+    expect(row.updatedAt).toBe(400);
+    expect(row.deletedAt).toBeFalsy();
+  });
+
+  test.each([
+    'silent',
+    'receive',
+  ] as const)('config-only revival advertises offline notes after %s', async (strategy) => {
+    const captured: Captured = { writes: [], deletedDirs: [] };
+    const provider = fakeProvider({
+      list: async (path) =>
+        path.endsWith('/h1')
+          ? [{ name: 'config.json', path: path + '/config.json', isDirectory: false }]
+          : [],
+      readText: async (path) =>
+        path.endsWith('library.json')
+          ? JSON.stringify({
+              ...makeIndex([makeBook('h1', { updatedAt: 400 })]),
+              emptyDirs: ['h1'],
+            })
+          : JSON.stringify({
+              schemaVersion: 1,
+              bookHash: 'h1',
+              updatedAt: 400,
+              config: { updatedAt: 400 },
+              booknotes: [{ id: 'peer', updatedAt: 400 }],
+            }),
+      captured,
+    });
+    const addBookToLibrary = vi.fn(),
+      saveBookConfig = vi.fn();
+    const store = fakeStore({
+      addBookToLibrary,
+      saveBookConfig,
+      loadConfig: async () => ({
+        updatedAt: 150,
+        booknotes: [{ id: 'mine', updatedAt: 150 } as BookNote],
+      }),
+    });
+    const engine = new FileSyncEngine(provider, store);
+    const result = await engine.syncLibrary([makeBook('h1', { updatedAt: 100, deletedAt: 100 })], {
+      strategy,
+      syncBooks: false,
+      deviceId: 'd',
+    });
+    expect(result.failures).toBe(0);
+    expect(saveBookConfig.mock.calls[0]![1].booknotes).toHaveLength(2);
+    const row = addBookToLibrary.mock.calls[0]![0];
+    expect(row.uploadedAt).toBeNull();
+    expect(row.updatedAt).toBeGreaterThan(400);
+    if (strategy === 'receive') {
+      expect(captured.writes).toEqual([]);
+      await engine.syncLibrary([row], { strategy: 'silent', syncBooks: false, deviceId: 'd' });
+    }
+    const index: RemoteLibraryIndex = JSON.parse(libraryWrite(captured)!.body);
+    expect(index.uploadedHashes).not.toContain('h1');
+    expect(index.books[0]!.updatedAt).toBeGreaterThan(400);
+    expect(
+      JSON.parse(captured.writes.find((w) => w.path.endsWith('config.json'))!.body).booknotes,
+    ).toHaveLength(2);
+  });
+
+  test('failed local config read keeps restoration pending without writing either config', async () => {
+    const captured: Captured = { writes: [], deletedDirs: [] };
+    const provider = fakeProvider({
+      list: bookDirListing,
+      readText: indexOnly([makeBook('h1', { updatedAt: 400 })]),
+      captured,
+    });
+    const saveBookConfig = vi.fn(),
+      addBookToLibrary = vi.fn();
+    const store = fakeStore({
+      loadConfig: vi.fn().mockRejectedValue(Error('access denied')),
+      saveBookConfig,
+      addBookToLibrary,
+    });
+    const result = await new FileSyncEngine(provider, store).syncLibrary(
+      [makeBook('h1', { updatedAt: 100, deletedAt: 100 })],
+      { strategy: 'silent', syncBooks: false, deviceId: 'd' },
+    );
+    expect(result.failures).toBe(1);
+    expect(result.failedBooks[0]?.reason).toContain('access denied');
+    expect(saveBookConfig).not.toHaveBeenCalled();
+    expect(addBookToLibrary).not.toHaveBeenCalled();
+    expect(captured.writes.filter((w) => w.path.endsWith('config.json'))).toEqual([]);
+    expect(captured.deletedDirs).toEqual([]);
+  });
+
+  test('restoration backs up a conflict, retries a failed upload and preserves both note sets', async () => {
+    const row = makeBook('h1', { updatedAt: 400 });
+    const tombstone = makeBook('h1', { updatedAt: 100, deletedAt: 100 });
+    const note = (id: string, updatedAt: number) =>
+      ({ id, note: id + updatedAt, updatedAt }) as BookNote;
+    const retained: BookConfig = {
+      updatedAt: 150,
+      booknotes: [note('mine', 150), note('both', 150)],
+    };
+    let config = JSON.stringify({
+      schemaVersion: 1,
+      bookHash: 'h1',
+      updatedAt: 400,
+      config: { updatedAt: 400 },
+      booknotes: [note('peer', 400), note('both', 400)],
+    });
+    let attempts = 0,
+      reads = 0;
+    const provider = fakeProvider({
+      list: bookDirListing,
+      readText: async (path) => {
+        if (path.endsWith('library.json')) return JSON.stringify(makeIndex([row]));
+        if (path.endsWith('config.json') && ++reads === 4) {
+          const peer = JSON.parse(config);
+          peer.booknotes.push(note('late', 500));
+          config = JSON.stringify(peer);
+        }
+        return config;
+      },
+      writeText: async (path, body) => {
+        if (!path.endsWith('config.json')) return;
+        if (!attempts++) throw new Error('offline');
+        config = body;
+      },
+    });
+    const saveBookConfig = vi.fn(),
+      addBookToLibrary = vi.fn(),
+      preserveNoteRevisions = vi.fn();
+    const store = {
+      ...fakeStore({ loadConfig: async () => retained, saveBookConfig, addBookToLibrary }),
+      preserveNoteRevisions,
+    };
+    const engine = new FileSyncEngine(provider, store);
+    const options = { strategy: 'silent' as const, syncBooks: false, deviceId: 'device' };
+    expect((await engine.syncLibrary([tombstone], options)).failures).toBe(1);
+    expect(addBookToLibrary).not.toHaveBeenCalled();
+    expect(saveBookConfig).not.toHaveBeenCalled();
+    expect((await engine.syncLibrary([tombstone], options)).configsUploaded).toBe(1);
+    expect(preserveNoteRevisions).toHaveBeenCalledWith(
+      'h1',
+      retained.booknotes,
+      expect.arrayContaining([note('both', 400)]),
+    );
+    expect(JSON.parse(config).booknotes).toEqual(
+      expect.arrayContaining([
+        note('mine', 150),
+        note('peer', 400),
+        note('both', 400),
+        note('late', 500),
+      ]),
+    );
+    expect(saveBookConfig.mock.calls[0]![1].booknotes).toEqual(JSON.parse(config).booknotes);
   });
 
   test('two devices that deleted at different times settle on the newer tombstone', async () => {
@@ -406,10 +572,12 @@ describe('FileSyncEngine.syncLibrary — a deleted book must stay deleted', () =
     });
 
     // Publishing 200 back would only make the two devices rewrite each other.
-    expect(libraryWrite(captured)).toBeUndefined();
+    const published = JSON.parse(libraryWrite(captured)!.body).books[0];
+    expect(published.deletedAt).toBe(400);
+    expect(published.fileSyncDeletionRequestedAt).toBeUndefined();
   });
 
-  test('keeps the published file-delete intent when both deletions have the same time', async () => {
+  test('strips legacy file-delete intent when both deletions have the same time', async () => {
     const row = (intent?: number) =>
       makeBook('h1', { updatedAt: 400, deletedAt: 400, fileSyncDeletionRequestedAt: intent });
     const captured: Captured = { writes: [], deletedDirs: [] };
@@ -421,7 +589,9 @@ describe('FileSyncEngine.syncLibrary — a deleted book must stay deleted', () =
       deviceId: 'd',
     });
 
-    expect(libraryWrite(captured)).toBeUndefined();
+    const published = JSON.parse(libraryWrite(captured)!.body).books[0];
+    expect(published.deletedAt).toBe(400);
+    expect(published.fileSyncDeletionRequestedAt).toBeUndefined();
   });
 
   test('keeps the listed folder when a newly published tombstone has no file-delete intent', async () => {

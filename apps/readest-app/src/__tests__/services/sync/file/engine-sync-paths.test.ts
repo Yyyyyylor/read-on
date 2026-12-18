@@ -221,7 +221,7 @@ describe('FileSyncEngine.syncLibrary — remote discovery + cloud shelf (#5009)'
     expect(res.booksAdded).toBe(1);
   });
 
-  test('still adds the cloud-shelf row when optional cover and config pulls fail', async () => {
+  test('leaves discovery retryable when config pull fails', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const provider = fakeProvider({
       readText: async (path: string) => {
@@ -254,13 +254,10 @@ describe('FileSyncEngine.syncLibrary — remote discovery + cloud shelf (#5009)'
       },
     );
 
-    expect(addBookToLibrary).toHaveBeenCalledWith(
-      expect.objectContaining({ hash: 'h2', uploadedAt: expect.any(Number), downloadedAt: null }),
-    );
-    expect(res.booksAdded).toBe(1);
-    expect(res.failures).toBe(0);
-    expect(warn).toHaveBeenCalledWith('file sync: cover download failed', 'h2', expect.any(Error));
-    expect(warn).toHaveBeenCalledWith('file sync: config download failed', 'h2', expect.any(Error));
+    expect(addBookToLibrary).not.toHaveBeenCalled();
+    expect(res.booksAdded).toBe(0);
+    expect(res.failures).toBe(1);
+    expect(res.failedBooks[0]?.reason).toContain('config unavailable');
     warn.mockRestore();
   });
 });

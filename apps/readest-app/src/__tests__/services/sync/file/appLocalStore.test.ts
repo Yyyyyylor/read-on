@@ -294,3 +294,44 @@ describe('sync file handles (#6137)', () => {
     expect(close).toHaveBeenCalledOnce();
   });
 });
+
+describe('sync restores from the retained config, never a fallback after an error', () => {
+  test('distinguishes a missing file from unreadable local notes', async () => {
+    const exists = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+    const readFile = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('read failed'))
+      .mockResolvedValueOnce('{')
+      .mockResolvedValueOnce('{"schemaVersion":9999}')
+      .mockResolvedValueOnce('{"schemaVersion":3,"booknotes":[{"id":"pending","updatedAt":1}]}');
+    Object.assign(appService, { exists, readFile });
+    const store = makeStore();
+    const book = makeBook('kept');
+    expect(await store.loadConfig(book)).toBeNull();
+    await expect(store.loadConfig(book)).rejects.toThrow('read failed');
+    await expect(store.loadConfig(book)).rejects.toThrow();
+    await expect(store.loadConfig(book)).rejects.toThrow();
+    expect((await store.loadConfig(book))?.booknotes?.[0]?.id).toBe('pending');
+    expect(readFile).toHaveBeenCalledWith('kept/config.json', 'Books', 'text');
+  });
+});
+
+test.each([
+  '{"updatedAt":"bad"}',
+  '{"booknotes":[{"id":"a","updatedAt":-1}]}',
+  '{"viewSettings":[]}',
+  '[]',
+  'null',
+  '{"schemaVersion":"2"}',
+  '{"booknotes":[null]}',
+  '{"booknotes":[{"id":"a","updatedAt":1},{"id":"a","updatedAt":2}]}',
+])('refuses malformed config %s', async (raw) => {
+  Object.assign(appService, {
+    exists: vi.fn().mockResolvedValue(true),
+    readFile: vi.fn().mockResolvedValue(raw),
+  });
+  await expect(makeStore().loadConfig(makeBook('bad'))).rejects.toThrow(
+    'Invalid local book config',
+  );
+  expect(appService.exists).toHaveBeenCalledWith('bad/config.json', 'Books', true);
+});
